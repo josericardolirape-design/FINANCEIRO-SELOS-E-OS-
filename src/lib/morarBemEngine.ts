@@ -52,6 +52,77 @@ export function formatarCpf(raw: string): string {
   return String(raw || '').trim() || 'Não informado';
 }
 
+export interface ParsedLaudoFilename {
+  selo: string; // ex: "A" (de QA)
+  quadra: string; // ex: "A" (de QA)
+  unidadeHabitacional: string; // ex: "1" (de U01)
+  tipoLaudo: string; // ex: "LE"
+  cpfLimpo: string; // ex: "07944015464"
+  cpfFormatado: string; // ex: "079.440.154-64"
+  proprietario: string; // ex: "Maria da Conceicao da Silva Oliveira"
+  matchedPattern: boolean;
+}
+
+/**
+ * Interpreta nomes padronizados de laudo no formato:
+ * QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira(.pdf)
+ * Aceita "_" (underscore) ou "-" (hífen) como separador.
+ * - selo: letra após o prefixo Q antes do 1º separador ("QA" -> "A")
+ * - unidadeHabitacional: número entre o 1º e o 2º separador sem zeros à esquerda ("U01" -> "1")
+ * - cpf: 11 dígitos após o 3º separador
+ * - proprietario: nome após o CPF, sem separadores "_" ou "-"
+ */
+export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
+  const baseName = String(filename || '')
+    .replace(/\.pdf$/i, '')
+    .trim();
+
+  const parts = baseName.split(/[_-]+/).filter(Boolean);
+
+  if (parts.length >= 5) {
+    const p0 = parts[0].toUpperCase();
+    const p1 = parts[1].toUpperCase();
+    const p2 = parts[2].toUpperCase();
+    const cpfDigits = parts[3].replace(/\D/g, '');
+
+    if (cpfDigits.length === 11) {
+      const selo = p0.replace(/^Q/i, '').trim() || p0.charAt(0);
+      const uhDigits = p1.replace(/\D/g, '');
+      const unidadeHabitacional = uhDigits
+        ? String(Number.parseInt(uhDigits, 10))
+        : p1;
+      const proprietario = parts
+        .slice(4)
+        .join(' ')
+        .replace(/[_-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      return {
+        selo,
+        quadra: selo,
+        unidadeHabitacional,
+        tipoLaudo: p2,
+        cpfLimpo: cpfDigits,
+        cpfFormatado: formatarCpf(cpfDigits),
+        proprietario,
+        matchedPattern: true,
+      };
+    }
+  }
+
+  return {
+    selo: '',
+    quadra: '',
+    unidadeHabitacional: '',
+    tipoLaudo: '',
+    cpfLimpo: '',
+    cpfFormatado: '',
+    proprietario: '',
+    matchedPattern: false,
+  };
+}
+
 export function normalizarPoligonal(raw: string): string {
   if (!raw) return '—';
   const s = raw.trim().toUpperCase();
@@ -340,13 +411,16 @@ export async function processarLaudoPdf(
 }> {
   const texto = await extrairTextoPdf(file);
   const baseName = file.name.replace(/\.pdf$/i, '');
+  const parsedFn = parseNomeArquivoLaudo(file.name);
 
-  // Extrair metadados básicos do nome do arquivo e do texto
+  // Extrair metadados básicos do nome do arquivo (prioritário quando no padrão) e do texto do PDF
   const cpfMatchFn = baseName.match(/(?:^|[_ -])(\d{11})(?:[_ -]|$)/);
   const cpfMatchTxt =
     texto.match(/CPF[:\s]*([\d.-]{11,14})/i) ||
     texto.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/);
-  const cpfRaw = cpfMatchTxt?.[1] || cpfMatchFn?.[1] || '';
+  const cpfRaw = parsedFn.matchedPattern
+    ? parsedFn.cpfLimpo
+    : cpfMatchTxt?.[1] || cpfMatchFn?.[1] || '';
 
   const quadraMatch = texto.match(/QUADRA[:\s]+([A-Za-z0-9-]{1,6})/i);
   const uhMatch = texto.match(/(?:UNIDADE HABITACIONAL|\bUH\b)[:\s]+([A-Za-z0-9-]{1,6})/i);
@@ -361,20 +435,37 @@ export async function processarLaudoPdf(
   const telMatch = texto.match(/(?:TELEFONE|CELULAR|TEL)[:\s]+([\d()\-\s]{8,18})/i);
   const cepMatch = texto.match(/CEP[:\s]+([\d.-]{8,10})/i);
 
-  const quadra = (quadraMatch?.[1] || '—').trim().toUpperCase();
-  const uh = (uhMatch?.[1] || '—').trim().toUpperCase();
-  const selo =
-    quadra !== '—' && uh !== '—'
-      ? `QD ${quadra} - UH ${uh.padStart(2, '0')}`
-      : baseName.split('_')[0] || 'UH_01';
+  const quadra = parsedFn.matchedPattern
+    ? parsedFn.quadra
+    : (quadraMatch?.[1] || '—').trim().toUpperCase();
+  const uhRaw = (uhMatch?.[1] || '—').trim().toUpperCase();
+  const uh = parsedFn.matchedPattern
+    ? parsedFn.unidadeHabitacional
+    : /^\d+$/.test(uhRaw)
+      ? String(Number.parseInt(uhRaw, 10))
+      : uhRaw;
+  const selo = parsedFn.matchedPattern
+    ? parsedFn.selo
+    : quadra !== '—' && uh !== '—'
+      ? `QD ${quadra} - UH ${uh}`
+      : baseName.split(/[_-]+/)[0] || '1';
 
-  let proprietario = benefMatch?.[1]?.split(/\n|CPF|RG/i)[0]?.trim() || '';
+  let proprietario = parsedFn.matchedPattern
+    ? parsedFn.proprietario
+    : benefMatch?.[1]?.split(/\n|CPF|RG/i)[0]?.trim() || '';
   if (!proprietario && cpfMatchFn) {
-    proprietario = baseName.slice(cpfMatchFn.index! + cpfMatchFn[0].length).replace(/[_-]/g, ' ').trim();
+    proprietario = baseName
+      .slice(cpfMatchFn.index! + cpfMatchFn[0].length)
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
   if (!proprietario) {
-    const parts = baseName.split('_');
-    proprietario = parts.length > 1 ? parts.slice(1).join(' ').replace(/-/g, ' ') : 'Beneficiário Cadastrado';
+    const parts = baseName.split(/[_-]+/);
+    proprietario =
+      parts.length > 1
+        ? parts.slice(1).join(' ').replace(/\s+/g, ' ').trim()
+        : 'Beneficiário Cadastrado';
   }
 
   // Extrair linhas de serviços SINAPI com valores monetários
@@ -506,7 +597,7 @@ export async function processarLaudoPdf(
       setor: setorMatch?.[1]?.trim() || '—',
       quadra,
       unidadeHabitacional: uh,
-      proprietario: proprietario.toUpperCase(),
+      proprietario: proprietario.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(),
       cpf: formatarCpf(cpfRaw),
       cpfLimpo: normalizarCpf(cpfRaw),
       rg: '—',

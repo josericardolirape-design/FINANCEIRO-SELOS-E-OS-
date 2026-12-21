@@ -23,6 +23,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -53,6 +54,47 @@ PARAMETROS_FIOS_PADRAO: Dict[str, float] = {
     "precoMetro25": ${num(wf.precoMetro25)},
     "precoMetro40": ${num(wf.precoMetro40)},
 }
+
+
+def formatar_cpf(cpf_raw: str) -> str:
+    d = re.sub(r"\\D", "", cpf_raw or "")
+    if len(d) == 11:
+        return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    return cpf_raw.strip() or "Não informado"
+
+
+def parse_nome_laudo(nome_arquivo: str) -> Dict[str, Any]:
+    """
+    Interpreta o padrão oficial dos laudos:
+      QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira(.pdf)
+    Aceita '_' ou '-' como separador:
+      - selo: letra após prefixo Q antes do 1º separador ('QA' -> 'A')
+      - numero_uh: número após 1º separador sem zeros à esquerda ('U01' -> '1')
+      - tipo_laudo: código entre 2º e 3º separador ('LE')
+      - cpf: 11 dígitos após o 3º separador
+      - proprietario: nome após o CPF sem separadores '_' ou '-'
+    """
+    base = re.sub(r"\\.pdf$", "", str(nome_arquivo or "").strip(), flags=re.IGNORECASE)
+    partes = [p for p in re.split(r"[_-]+", base) if p]
+    if len(partes) >= 5:
+        p0, p1, p2 = partes[0].upper(), partes[1].upper(), partes[2].upper()
+        cpf_digitos = re.sub(r"\\D", "", partes[3])
+        if len(cpf_digitos) == 11:
+            selo = re.sub(r"^Q", "", p0, flags=re.IGNORECASE).strip() or p0[0]
+            uh_digitos = re.sub(r"\\D", "", p1)
+            numero_uh = str(int(uh_digitos)) if uh_digitos else p1
+            proprietario = re.sub(r"\\s+", " ", " ".join(partes[4:])).strip()
+            return {
+                "selo": selo,
+                "quadra": selo,
+                "numero_uh": numero_uh,
+                "tipo_laudo": p2,
+                "cpf_limpo": cpf_digitos,
+                "cpf": formatar_cpf(cpf_digitos),
+                "proprietario": proprietario,
+                "padrao_reconhecido": True,
+            }
+    return {"padrao_reconhecido": False, "nome_original": base}
 
 
 def calcular_fios_por_croqui(
@@ -254,6 +296,10 @@ def resumir_banco(caminho_json: Path) -> None:
 
 
 def demonstracao_croqui() -> None:
+    exemplo_nome = "QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira.pdf"
+    print("Teste do padrão de nome de laudo:")
+    print(json.dumps(parse_nome_laudo(exemplo_nome), indent=2, ensure_ascii=False))
+    print("-" * 64)
     ambientes_exemplo = [
         {"nome": "SALA", "largura": 3.0, "comprimento": 3.5, "peDireito": 2.7, "pontosLuz": 1, "interruptores": 1, "tomadas10a": 3, "tomadas20a": 0, "pontoChuveiro": 0, "distanciaQdcM": 2.5},
         {"nome": "COZINHA", "largura": 2.4, "comprimento": 3.0, "peDireito": 2.7, "pontosLuz": 1, "interruptores": 1, "tomadas10a": 2, "tomadas20a": 2, "pontoChuveiro": 0, "distanciaQdcM": 4.2},
