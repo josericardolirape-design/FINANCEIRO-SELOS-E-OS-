@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Info,
   X,
+  GitCompareArrows,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -36,6 +37,7 @@ import {
 } from './lib/googleDrive';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { DashboardView } from './components/DashboardView';
+import { ReconciliationView } from './components/ReconciliationView';
 import { SelosView } from './components/SelosView';
 import { MorarBemView } from './components/MorarBemView';
 import { WireCalculatorView } from './components/WireCalculatorView';
@@ -55,6 +57,7 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Visão Geral', shortLabel: 'Início', icon: LayoutDashboard },
+  { id: 'cruzamento', label: 'Cruzamento & Teto', shortLabel: 'Cruzar', icon: GitCompareArrows },
   { id: 'selos', label: 'Valores Selos', shortLabel: 'Selos', icon: FileSpreadsheet },
   { id: 'morar-bem', label: 'Morar Bem PE', shortLabel: 'Laudos', icon: FileUp },
   { id: 'fios', label: 'Fios Elétricos', shortLabel: 'Fios', icon: Ruler },
@@ -65,6 +68,7 @@ const NAV_ITEMS: Array<{
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
   dashboard: 'Visão Geral',
+  cruzamento: 'Cruzamento PDF × Excel & Teto',
   selos: 'Projeto Valores Selos',
   'morar-bem': 'Otimizador Morar Bem PE',
   fios: 'Fios Elétricos & Calibração',
@@ -432,6 +436,64 @@ export default function App() {
                 db={db}
                 onNavigate={setRoute}
                 isDriveConnected={Boolean(accessToken)}
+                onChangeTetoPrograma={(novoTeto) => {
+                  setDb((prev) => ({
+                    ...prev,
+                    tetoPrograma: novoTeto,
+                    lastModified: new Date().toISOString(),
+                  }));
+                }}
+                onBatchImport={({ selosRecords, morarBemUnits, sinapiBanco }) => {
+                  setDb((prev) => ({
+                    ...prev,
+                    selosRecords:
+                      selosRecords.length > 0
+                        ? [...selosRecords, ...prev.selosRecords]
+                        : prev.selosRecords,
+                    morarBemUnits:
+                      morarBemUnits.length > 0
+                        ? [...morarBemUnits, ...prev.morarBemUnits]
+                        : prev.morarBemUnits,
+                    sinapiBanco,
+                    lastModified: new Date().toISOString(),
+                  }));
+                }}
+                onToast={showToast}
+              />
+            )}
+            {route === 'cruzamento' && (
+              <ReconciliationView
+                db={db}
+                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
+                  setDb((prev) => ({
+                    ...prev,
+                    tetoPrograma: novoTeto,
+                    morarBemUnits: aplicarNasUhs
+                      ? prev.morarBemUnits.map((u) => ({
+                          ...u,
+                          limiteOrcamento: novoTeto,
+                          saldoInicial: Number(
+                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
+                          ),
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      : prev.morarBemUnits,
+                    lastModified: new Date().toISOString(),
+                  }));
+                }}
+                onOpenMorarBem={() => setRoute('morar-bem')}
+                onOpenFios={(u) => {
+                  setActiveWireUnitId(u.id);
+                  setRoute('fios');
+                  showToast(
+                    `Croqui da UH "${u.cabecalho.selo}" carregado no cálculo de fios.`,
+                    'info'
+                  );
+                }}
+                onOpenWc={() => setRoute('wc')}
+                onUploadBlobToDrive={requestDriveUpload}
+                isDriveConnected={Boolean(accessToken)}
+                onToast={showToast}
               />
             )}
             {route === 'selos' && (

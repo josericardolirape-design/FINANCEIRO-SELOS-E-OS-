@@ -7,22 +7,144 @@ import {
   BarChart3,
   Cloud,
   ArrowUpRight,
+  FolderUp,
+  Upload,
+  GitCompareArrows,
 } from 'lucide-react';
-import type { AppDatabase, AppRoute } from '../types';
+import type {
+  AppDatabase,
+  AppRoute,
+  MorarBemUnit,
+  SelosRecord,
+  SinapiPriceEntry,
+} from '../types';
 import { formatCurrencyBRL } from '../lib/db';
 import { analisarCalibracaoHistorica } from '../lib/wireEngine';
+import {
+  FOLDER_INPUT_ATTRS,
+  coletarArquivosDoDrop,
+  separarArquivosPorTipo,
+} from '../lib/fileCollector';
+import { importarPlanilhaSelos } from '../lib/selosEngine';
+import { processarLaudoPdf } from '../lib/morarBemEngine';
 
 interface DashboardViewProps {
   db: AppDatabase;
   onNavigate: (route: AppRoute) => void;
   isDriveConnected: boolean;
+  onChangeTetoPrograma: (novoTeto: number) => void;
+  onBatchImport: (payload: {
+    selosRecords: SelosRecord[];
+    morarBemUnits: MorarBemUnit[];
+    sinapiBanco: Record<string, SinapiPriceEntry>;
+  }) => void;
+  onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   db,
   onNavigate,
   isDriveConnected,
+  onChangeTetoPrograma,
+  onToast,
+  onBatchImport,
 }) => {
+  const [tetoInput, setTetoInput] = React.useState<string>(
+    String(db.tetoPrograma || 16000)
+  );
+  React.useEffect(() => {
+    setTetoInput(String(db.tetoPrograma || 16000));
+  }, [db.tetoPrograma]);
+  const mixedFileRef = React.useRef<HTMLInputElement>(null);
+  const mixedFolderRef = React.useRef<HTMLInputElement>(null);
+  const [batchBusy, setBatchBusy] = React.useState(false);
+  const [batchProgress, setBatchProgress] = React.useState('');
+  const [isDragging, setIsDragging] = React.useState(false);
+
+  const handleMixedBatch = async (rawFiles: File[]) => {
+    const { excelFiles, pdfFiles, ignoredCount } = separarArquivosPorTipo(rawFiles);
+    if (excelFiles.length === 0 && pdfFiles.length === 0) {
+      onToast(
+        'Nenhum arquivo Excel (.xlsx, .xls, .csv) ou PDF encontrado.',
+        'info'
+      );
+      return;
+    }
+
+    setBatchBusy(true);
+    const newSelos: SelosRecord[] = [];
+    const newUnits: MorarBemUnit[] = [];
+    const nextBanco: Record<string, SinapiPriceEntry> = { ...db.sinapiBanco };
+    let okExcel = 0;
+    let okPdf = 0;
+    let failCount = 0;
+    const total = excelFiles.length + pdfFiles.length;
+    let done = 0;
+
+    try {
+      for (const f of excelFiles) {
+        done += 1;
+        setBatchProgress(`Excel ${done}/${total}: ${f.name}`);
+        try {
+          const res = await importarPlanilhaSelos(f);
+          if (res.records.length > 0) {
+            newSelos.push(...res.records);
+            okExcel += 1;
+          }
+        } catch {
+          failCount += 1;
+        }
+      }
+
+      for (const f of pdfFiles) {
+        done += 1;
+        setBatchProgress(`PDF ${done}/${total}: ${f.name}`);
+        try {
+          const { unit, novosPrecos } = await processarLaudoPdf(f, nextBanco);
+          newUnits.push(unit);
+          novosPrecos.forEach((p) => {
+            nextBanco[p.codigo] = p;
+          });
+          okPdf += 1;
+        } catch {
+          failCount += 1;
+        }
+      }
+
+      if (newSelos.length > 0 || newUnits.length > 0) {
+        onBatchImport({
+          selosRecords: newSelos,
+          morarBemUnits: newUnits,
+          sinapiBanco: nextBanco,
+        });
+        const parts: string[] = [];
+        if (okExcel > 0) parts.push(`${okExcel} planilha(s) (${newSelos.length} reg.)`);
+        if (okPdf > 0) parts.push(`${okPdf} PDF(s)`);
+        if (failCount > 0) parts.push(`${failCount} erro(s)`);
+        if (ignoredCount > 0) parts.push(`${ignoredCount} ignorado(s)`);
+        onToast(`Importação em lote concluída: ${parts.join(' · ')}.`, 'ok');
+      } else {
+        onToast('Não foi possível extrair dados válidos dos arquivos.', 'err');
+      }
+    } finally {
+      setBatchBusy(false);
+      setBatchProgress('');
+    }
+  };
+
+  const handleMixedInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    await handleMixedBatch(files);
+  };
+
+  const handleMixedDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = await coletarArquivosDoDrop(e.dataTransfer);
+    await handleMixedBatch(files);
+  };
   const stats = useMemo(() => {
     const totalOrcado = db.selosRecords.reduce((a, r) => a + r.valorOrcado, 0);
     const totalMedido = db.selosRecords.reduce((a, r) => a + r.valorMedido, 0);
@@ -160,6 +282,138 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Central de Importação em Lote (Pastas + Múltiplos Excel & PDF) */}
+      <section
+        className={`rounded-xl border border-dashed p-5 transition-colors ${
+          isDragging
+            ? 'border-blue-600 bg-blue-50'
+            : 'border-slate-300 bg-white hover:border-blue-300'
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDragging) setIsDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDragging(false);
+        }}
+        onDrop={handleMixedDrop}
+      >
+        <input
+          ref={mixedFileRef}
+          type="file"
+          accept=".xlsx,.xls,.csv,.pdf,application/pdf"
+          multiple
+          onChange={handleMixedInputChange}
+          className="hidden"
+        />
+        <input
+          ref={mixedFolderRef}
+          type="file"
+          multiple
+          onChange={handleMixedInputChange}
+          className="hidden"
+          {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
+        />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Importar Vários Arquivos ou Pastas Inteiras (Excel + PDF)
+            </h2>
+            <p className="mt-1 text-xs text-slate-600">
+              {batchBusy
+                ? batchProgress || 'Processando lote...'
+                : 'Arraste pastas ou arquivos aqui. Planilhas (.xlsx, .xls, .csv) vão para Selos e laudos (.pdf) vão para Morar Bem automaticamente.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => mixedFileRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            >
+              <Upload className="h-4 w-4" />
+              <span>{batchBusy ? 'Importando...' : 'Selecionar Arquivos'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => mixedFolderRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
+            >
+              <FolderUp className="h-4 w-4" />
+              <span>Selecionar Pasta</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Caixa rápida do Teto do Programa + Cruzamento */}
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="dash-teto-input"
+              className="text-xs font-semibold text-slate-800 whitespace-nowrap"
+            >
+              Teto do Programa:
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-semibold text-slate-500">
+                R$
+              </span>
+              <input
+                id="dash-teto-input"
+                type="text"
+                inputMode="decimal"
+                value={tetoInput}
+                onChange={(e) => setTetoInput(e.target.value)}
+                onBlur={() => {
+                  const s = tetoInput.trim().replace(/[^\d.,]/g, '');
+                  const n =
+                    s.includes(',') && s.includes('.')
+                      ? Number(s.replace(/\./g, '').replace(',', '.'))
+                      : s.includes(',')
+                        ? Number(s.replace(',', '.'))
+                        : /^\d+\.\d{1,2}$/.test(s)
+                          ? Number(s)
+                          : Number(s.replace(/\./g, ''));
+                  if (Number.isFinite(n) && n > 0 && n !== db.tetoPrograma) {
+                    onChangeTetoPrograma(Number(n.toFixed(2)));
+                    onToast(`Teto do programa atualizado para ${formatCurrencyBRL(n)}.`, 'ok');
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const s = tetoInput.trim().replace(/[^\d.,]/g, '');
+                    const n =
+                      s.includes(',') && s.includes('.')
+                        ? Number(s.replace(/\./g, '').replace(',', '.'))
+                        : s.includes(',')
+                          ? Number(s.replace(',', '.'))
+                          : /^\d+\.\d{1,2}$/.test(s)
+                            ? Number(s)
+                            : Number(s.replace(/\./g, ''));
+                    if (Number.isFinite(n) && n > 0) {
+                      onChangeTetoPrograma(Number(n.toFixed(2)));
+                      onToast(`Teto do programa atualizado para ${formatCurrencyBRL(n)}.`, 'ok');
+                    }
+                  }
+                }}
+                className="min-h-[36px] w-32 rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 font-mono text-xs font-bold text-slate-950 tabular-nums focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('cruzamento')}
+            className="inline-flex min-h-[36px] items-center gap-2 self-start rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap sm:self-auto"
+          >
+            <GitCompareArrows className="h-4 w-4" />
+            <span>Cruzar PDF × Excel e Analisar Teto</span>
+          </button>
+        </div>
+      </section>
 
       {isEmpty && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">

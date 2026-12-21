@@ -35,6 +35,7 @@ export function createEmptyDatabase(): AppDatabase {
   return {
     schemaVersion: 1,
     lastModified: new Date().toISOString(),
+    tetoPrograma: 16000,
     selosRecords: [],
     morarBemUnits: [],
     sinapiBanco: criarSinapiBancoInicial(),
@@ -65,9 +66,11 @@ function openIDB(): Promise<IDBDatabase> {
 function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDatabase {
   const base = createEmptyDatabase();
   if (!raw || typeof raw !== 'object') return base;
+  const rawTeto = Number(raw.tetoPrograma);
   return {
     schemaVersion: 1,
     lastModified: raw.lastModified || base.lastModified,
+    tetoPrograma: Number.isFinite(rawTeto) && rawTeto > 0 ? rawTeto : 16000,
     selosRecords: Array.isArray(raw.selosRecords) ? raw.selosRecords : [],
     morarBemUnits: Array.isArray(raw.morarBemUnits) ? raw.morarBemUnits : [],
     sinapiBanco: {

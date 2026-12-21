@@ -1,5 +1,6 @@
 export type AppRoute =
   | 'dashboard'
+  | 'cruzamento'
   | 'selos'
   | 'morar-bem'
   | 'fios'
@@ -228,6 +229,7 @@ export interface WcSurveyRecord {
 export interface AppDatabase {
   schemaVersion: number;
   lastModified: string;
+  tetoPrograma: number;
   selosRecords: SelosRecord[];
   morarBemUnits: MorarBemUnit[];
   sinapiBanco: Record<string, SinapiPriceEntry>;

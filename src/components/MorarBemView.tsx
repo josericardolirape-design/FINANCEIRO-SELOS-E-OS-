@@ -9,6 +9,7 @@ import {
   FileText,
   Image as ImageIcon,
   CloudUpload,
+  FolderUp,
 } from 'lucide-react';
 import type {
   ComplementItem,
@@ -33,6 +34,11 @@ import {
   processarLaudoPdf,
 } from '../lib/morarBemEngine';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  FOLDER_INPUT_ATTRS,
+  coletarArquivosDoDrop,
+  isPdfFile,
+} from '../lib/fileCollector';
 
 interface MorarBemViewProps {
   units: MorarBemUnit[];
@@ -62,12 +68,14 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   onToast,
 }) => {
   const pdfRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string>(units[0]?.id || '');
   const [subTab, setSubTab] = useState<
     'resumo' | 'laudo' | 'complementos' | 'memoria' | 'banco'
   >('resumo');
   const [processing, setProcessing] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
   const [deleteUnit, setDeleteUnit] = useState<MorarBemUnit | null>(null);
   const [sinapiSearch, setSinapiSearch] = useState('');
 
@@ -87,43 +95,65 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
     );
   }, [sinapiBanco, sinapiSearch]);
 
-  const handleUploadPdfs = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+  const processPdfBatch = async (rawFiles: File[]) => {
+    const files = rawFiles.filter(isPdfFile);
+    if (files.length === 0) {
+      onToast('Nenhum arquivo PDF encontrado na seleção/pasta.', 'info');
+      return;
+    }
+
     setProcessing(true);
     const updatedBanco = { ...sinapiBanco };
     const createdUnits: MorarBemUnit[] = [];
+    let failedCount = 0;
 
     try {
       for (let i = 0; i < files.length; i++) {
         setProgressMsg(`Lendo PDF ${i + 1}/${files.length}: ${files[i].name}`);
-        const { unit, novosPrecos } = await processarLaudoPdf(
-          files[i],
-          updatedBanco
-        );
-        createdUnits.push(unit);
-        novosPrecos.forEach((p) => {
-          updatedBanco[p.codigo] = p;
-        });
+        try {
+          const { unit, novosPrecos } = await processarLaudoPdf(
+            files[i],
+            updatedBanco
+          );
+          createdUnits.push(unit);
+          novosPrecos.forEach((p) => {
+            updatedBanco[p.codigo] = p;
+          });
+        } catch {
+          failedCount += 1;
+        }
       }
-      onUpdateSinapi(updatedBanco);
-      const nextUnits = [...createdUnits, ...units];
-      onChangeUnits(nextUnits);
-      setSelectedId(createdUnits[0].id);
-      onToast(
-        `${createdUnits.length} laudo(s) PDF processado(s) e adicionado(s).`,
-        'ok'
-      );
-    } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : 'Erro ao processar arquivo PDF.',
-        'err'
-      );
+
+      if (createdUnits.length > 0) {
+        onUpdateSinapi(updatedBanco);
+        const nextUnits = [...createdUnits, ...units];
+        onChangeUnits(nextUnits);
+        setSelectedId(createdUnits[0].id);
+        onToast(
+          `${createdUnits.length} laudo(s) PDF processado(s)${failedCount > 0 ? ` (${failedCount} com erro)` : ''}.`,
+          'ok'
+        );
+      } else {
+        onToast('Não foi possível ler nenhum dos PDFs selecionados.', 'err');
+      }
     } finally {
       setProcessing(false);
       setProgressMsg('');
-      e.target.value = '';
     }
+  };
+
+  const handleUploadPdfs = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    await processPdfBatch(files);
+  };
+
+  const handleDropPdfs = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = await coletarArquivosDoDrop(e.dataTransfer);
+    await processPdfBatch(files);
   };
 
   const handleCreateManualUh = () => {
@@ -262,7 +292,19 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div
+      className={`space-y-6 rounded-2xl transition-colors ${
+        isDragging ? 'bg-blue-50/70 ring-2 ring-dashed ring-blue-500 p-2' : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDragging) setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={handleDropPdfs}
+    >
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
@@ -281,6 +323,15 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
             onChange={handleUploadPdfs}
             className="hidden"
           />
+          <input
+            ref={folderRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            onChange={handleUploadPdfs}
+            className="hidden"
+            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
+          />
           <button
             type="button"
             onClick={() => pdfRef.current?.click()}
@@ -289,6 +340,16 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
           >
             <FileUp className="h-4 w-4" />
             <span>{processing ? progressMsg || 'Processando...' : 'Importar Laudos PDF'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => folderRef.current?.click()}
+            disabled={processing}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
+            title="Selecionar uma pasta inteira com laudos PDF"
+          >
+            <FolderUp className="h-4 w-4" />
+            <span>Importar Pasta</span>
           </button>
           <button
             type="button"

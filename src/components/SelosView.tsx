@@ -9,6 +9,7 @@ import {
   Edit3,
   X,
   CloudUpload,
+  FolderUp,
 } from 'lucide-react';
 import type { SelosRecord, SelosStatusCategory } from '../types';
 import { formatCurrencyBRL, uid } from '../lib/db';
@@ -20,6 +21,11 @@ import {
   importarPlanilhaSelos,
 } from '../lib/selosEngine';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  FOLDER_INPUT_ATTRS,
+  coletarArquivosDoDrop,
+  isExcelOrCsvFile,
+} from '../lib/fileCollector';
 
 interface SelosViewProps {
   records: SelosRecord[];
@@ -80,18 +86,21 @@ export const SelosView: React.FC<SelosViewProps> = ({
   onToast,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'resumo' | 'detalhado' | 'municipios'>('resumo');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [munFilter, setMunFilter] = useState<string>('todos');
   const [selectedNucleoPdf, setSelectedNucleoPdf] = useState<string>('');
   const [importing, setImporting] = useState(false);
+  const [progressMsg, setProgressMsg] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
   const [editing, setEditing] = useState<SelosRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SelosRecord | null>(null);
   const [replacePrompt, setReplacePrompt] = useState<{
     records: SelosRecord[];
-    headerRow: number;
-    sheetName: string;
+    filesCount: number;
+    summaryLabel: string;
   } | null>(null);
 
   const municipios = useMemo(
@@ -144,36 +153,75 @@ export const SelosView: React.FC<SelosViewProps> = ({
     return { orcado, medido, saldo, pct, retencao, liquido };
   }, [filtered]);
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processExcelBatch = async (rawFiles: File[]) => {
+    const excelFiles = rawFiles.filter(isExcelOrCsvFile);
+    if (excelFiles.length === 0) {
+      onToast(
+        'Nenhum arquivo Excel (.xlsx, .xls) ou CSV encontrado na seleção/pasta.',
+        'info'
+      );
+      return;
+    }
+
     setImporting(true);
+    const collected: SelosRecord[] = [];
+    let okFiles = 0;
+    let failedFiles = 0;
+    let lastSheetInfo = '';
+
     try {
-      const res = await importarPlanilhaSelos(file);
-      if (res.records.length === 0) {
-        onToast('Nenhum registro válido encontrado na planilha.', 'err');
+      for (let i = 0; i < excelFiles.length; i++) {
+        const f = excelFiles[i];
+        setProgressMsg(`Lendo ${i + 1}/${excelFiles.length}: ${f.name}`);
+        try {
+          const res = await importarPlanilhaSelos(f);
+          if (res.records.length > 0) {
+            collected.push(...res.records);
+            okFiles += 1;
+            lastSheetInfo = `aba "${res.sheetName}" (linha ${res.headerRowIndex + 1})`;
+          }
+        } catch {
+          failedFiles += 1;
+        }
+      }
+
+      if (collected.length === 0) {
+        onToast('Nenhum registro válido encontrado nos arquivos selecionados.', 'err');
       } else if (records.length > 0) {
+        const summaryLabel =
+          okFiles === 1
+            ? `1 planilha (${lastSheetInfo})`
+            : `${okFiles} planilhas consolidadas`;
         setReplacePrompt({
-          records: res.records,
-          headerRow: res.headerRowIndex + 1,
-          sheetName: res.sheetName,
+          records: collected,
+          filesCount: okFiles,
+          summaryLabel,
         });
       } else {
-        onChange(res.records);
+        onChange(collected);
         onToast(
-          `${res.records.length} registro(s) importado(s) da aba "${res.sheetName}" (cabeçalho na linha ${res.headerRowIndex + 1}).`,
+          `${collected.length} registro(s) importado(s) de ${okFiles} arquivo(s)${failedFiles > 0 ? ` (${failedFiles} com erro)` : ''}.`,
           'ok'
         );
       }
-    } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : 'Erro ao ler planilha Excel/CSV.',
-        'err'
-      );
     } finally {
       setImporting(false);
-      e.target.value = '';
+      setProgressMsg('');
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    await processExcelBatch(files);
+  };
+
+  const handleDropFiles = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = await coletarArquivosDoDrop(e.dataTransfer);
+    await processExcelBatch(files);
   };
 
   const handleExportExcel = async (alsoDrive = false) => {
@@ -266,7 +314,19 @@ export const SelosView: React.FC<SelosViewProps> = ({
   }, [municipios, records]);
 
   return (
-    <div className="space-y-6">
+    <div
+      className={`space-y-6 rounded-2xl transition-colors ${
+        isDragging ? 'bg-blue-50/70 ring-2 ring-dashed ring-blue-500 p-2' : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDragging) setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={handleDropFiles}
+    >
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
@@ -282,8 +342,18 @@ export const SelosView: React.FC<SelosViewProps> = ({
             ref={fileRef}
             type="file"
             accept=".xlsx,.xls,.csv"
+            multiple
             onChange={handleImportFile}
             className="hidden"
+          />
+          <input
+            ref={folderRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            onChange={handleImportFile}
+            className="hidden"
+            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
           />
           <button
             type="button"
@@ -292,7 +362,17 @@ export const SelosView: React.FC<SelosViewProps> = ({
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
           >
             <Upload className="h-4 w-4" />
-            <span>{importing ? 'Lendo...' : 'Importar Excel / CSV'}</span>
+            <span>{importing ? progressMsg || 'Lendo...' : 'Importar Excel / CSV'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => folderRef.current?.click()}
+            disabled={importing}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
+            title="Selecionar uma pasta inteira com planilhas Excel/CSV"
+          >
+            <FolderUp className="h-4 w-4" />
+            <span>Importar Pasta</span>
           </button>
           <button
             type="button"
@@ -949,25 +1029,62 @@ export const SelosView: React.FC<SelosViewProps> = ({
         onCancel={() => setDeleteTarget(null)}
       />
 
-      <ConfirmModal
-        open={Boolean(replacePrompt)}
-        title="Como deseja importar a planilha?"
-        description={`Encontrados ${replacePrompt?.records.length ?? 0} registros na aba "${replacePrompt?.sheetName ?? ''}" (cabeçalho na linha ${replacePrompt?.headerRow ?? 1}). Clique em Substituir para trocar os ${records.length} registros atuais, ou Cancelar para manter como está.`}
-        confirmLabel="Substituir base atual"
-        cancelLabel="Cancelar"
-        variant="primary"
-        onConfirm={() => {
-          if (replacePrompt) {
-            onChange(replacePrompt.records);
-            onToast(
-              `${replacePrompt.records.length} registros substituíram a base local.`,
-              'ok'
-            );
-          }
-          setReplacePrompt(null);
-        }}
-        onCancel={() => setReplacePrompt(null)}
-      />
+      {replacePrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">
+              Como deseja importar {replacePrompt.filesCount > 1 ? 'as planilhas' : 'a planilha'}?
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              Encontrados <strong>{replacePrompt.records.length}</strong> registro(s) em{' '}
+              {replacePrompt.summaryLabel}. Escolha se deseja{' '}
+              <strong>Adicionar</strong> aos {records.length} registros existentes ou{' '}
+              <strong>Substituir</strong> a base atual.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReplacePrompt(null)}
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange([...replacePrompt.records, ...records]);
+                  onToast(
+                    `${replacePrompt.records.length} registro(s) adicionados à base local.`,
+                    'ok'
+                  );
+                  setReplacePrompt(null);
+                }}
+                className="min-h-[40px] rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                Adicionar à base
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(replacePrompt.records);
+                  onToast(
+                    `${replacePrompt.records.length} registro(s) substituíram a base local.`,
+                    'ok'
+                  );
+                  setReplacePrompt(null);
+                }}
+                className="min-h-[40px] rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+              >
+                Substituir base
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
