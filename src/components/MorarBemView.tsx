@@ -8,8 +8,8 @@ import {
   Link2,
   FileText,
   Image as ImageIcon,
-  CloudUpload,
   FolderUp,
+  ScanSearch,
 } from 'lucide-react';
 import type {
   ComplementItem,
@@ -20,7 +20,11 @@ import type {
 import {
   LISTA_AMBIENTES_PADRAO,
   TETO_ORCAMENTO_MORAR_BEM,
+  classificarStatusWcBinario,
   criarAmbientesPadraoUh,
+  mesclarPrecosNoBancoPorSelo,
+  normalizarChaveSelo,
+  obterBancoSinapiPorSelo,
   recalcularMetricasAmbiente,
 } from '../lib/sinapiDictionary';
 import { formatCurrencyBRL, uid } from '../lib/db';
@@ -29,10 +33,18 @@ import {
   exportarPdfUnificadoUh,
   exportarPlanilhaIndividualUh,
   exportarResumoGeralMorarBem,
+  formatarSeloUhCodigo,
   gerarComplementosDentroDoTeto,
   gerarSvgCroqui,
+  mesclarUnidadesMorarBem,
   processarLaudoPdf,
 } from '../lib/morarBemEngine';
+import {
+  aplicarOcrNosAmbientes,
+  lerCroquiDoPdfOcr,
+  type CroquiOcrResult,
+} from '../lib/croquiOcr';
+import { cruzarCeramicaWc } from '../lib/wcCeramicEngine';
 import { ConfirmModal } from './ConfirmModal';
 import {
   FOLDER_INPUT_ATTRS,
@@ -43,32 +55,31 @@ import {
 interface MorarBemViewProps {
   units: MorarBemUnit[];
   sinapiBanco: Record<string, SinapiPriceEntry>;
+  sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>>;
   onChangeUnits: (next: MorarBemUnit[]) => void;
   onUpdateSinapi: (next: Record<string, SinapiPriceEntry>) => void;
+  onUpdateSinapiPorSelo: (
+    next: Record<string, Record<string, SinapiPriceEntry>>
+  ) => void;
   onSendToWireCalc: (unit: MorarBemUnit) => void;
   onLinkToSelos: (unit: MorarBemUnit) => void;
-  onUploadBlobToDrive?: (
-    name: string,
-    blob: Blob,
-    mimeType: string
-  ) => Promise<void>;
-  isDriveConnected: boolean;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
 export const MorarBemView: React.FC<MorarBemViewProps> = ({
   units,
   sinapiBanco,
+  sinapiPorSelo,
   onChangeUnits,
   onUpdateSinapi,
+  onUpdateSinapiPorSelo,
   onSendToWireCalc,
   onLinkToSelos,
-  onUploadBlobToDrive,
-  isDriveConnected,
   onToast,
 }) => {
   const pdfRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
+  const ocrPdfRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string>(units[0]?.id || '');
   const [subTab, setSubTab] = useState<
     'resumo' | 'laudo' | 'complementos' | 'memoria' | 'banco'
@@ -78,22 +89,97 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [deleteUnit, setDeleteUnit] = useState<MorarBemUnit | null>(null);
   const [sinapiSearch, setSinapiSearch] = useState('');
+  const [sinapiSeloFilter, setSinapiSeloFilter] = useState<string>('ativo');
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState('');
+  const [ocrResultByUnit, setOcrResultByUnit] = useState<
+    Record<string, CroquiOcrResult>
+  >({});
+
+  const getSeloUhDisplay = (u: MorarBemUnit): string =>
+    formatarSeloUhCodigo(
+      u.cabecalho.selo || u.cabecalho.quadra,
+      u.cabecalho.unidadeHabitacional,
+      u.nomeArquivoPdf
+    );
 
   const selected = useMemo(
     () => units.find((u) => u.id === selectedId) || units[0] || null,
     [units, selectedId]
   );
 
+  const selosDisponiveisBanco = useMemo(
+    () =>
+      Object.keys(sinapiPorSelo)
+        .filter((k) => Object.keys(sinapiPorSelo[k] || {}).length > 0)
+        .sort(),
+    [sinapiPorSelo]
+  );
+
+  const seloAtivoChave = selected
+    ? normalizarChaveSelo(selected.cabecalho.selo || selected.cabecalho.quadra)
+    : 'GERAL';
+
+  const sinapiDoSeloSelecionado = useMemo(
+    () => obterBancoSinapiPorSelo(sinapiPorSelo, sinapiBanco, seloAtivoChave),
+    [sinapiPorSelo, sinapiBanco, seloAtivoChave]
+  );
+
   const sinapiList = useMemo(() => {
     const q = sinapiSearch.trim().toLowerCase();
-    return Object.values(sinapiBanco).filter(
+    let entries: Array<SinapiPriceEntry & { seloOrigem: string }> = [];
+
+    if (sinapiSeloFilter === 'todos') {
+      for (const sKey of selosDisponiveisBanco) {
+        const bucket = sinapiPorSelo[sKey] || {};
+        for (const item of Object.values(bucket)) {
+          entries.push({ ...item, seloOrigem: `Selo ${sKey}` });
+        }
+      }
+      if (entries.length === 0) {
+        entries = Object.values(sinapiBanco).map((item) => ({
+          ...item,
+          seloOrigem: 'Ref. PE',
+        }));
+      }
+    } else if (sinapiSeloFilter === 'global') {
+      entries = Object.values(sinapiBanco).map((item) => ({
+        ...item,
+        seloOrigem: 'Ref. PE',
+      }));
+    } else {
+      const targetSelo =
+        sinapiSeloFilter === 'ativo' ? seloAtivoChave : sinapiSeloFilter;
+      const bucket = sinapiPorSelo[targetSelo];
+      if (bucket && Object.keys(bucket).length > 0) {
+        entries = Object.values(bucket).map((item) => ({
+          ...item,
+          seloOrigem: `Selo ${targetSelo}`,
+        }));
+      } else {
+        entries = Object.values(sinapiBanco).map((item) => ({
+          ...item,
+          seloOrigem: 'Ref. PE',
+        }));
+      }
+    }
+
+    return entries.filter(
       (s) =>
         !q ||
         s.codigo.toLowerCase().includes(q) ||
         s.descricao.toLowerCase().includes(q) ||
-        s.categoria.toLowerCase().includes(q)
+        s.categoria.toLowerCase().includes(q) ||
+        s.seloOrigem.toLowerCase().includes(q)
     );
-  }, [sinapiBanco, sinapiSearch]);
+  }, [
+    sinapiBanco,
+    sinapiPorSelo,
+    sinapiSearch,
+    sinapiSeloFilter,
+    seloAtivoChave,
+    selosDisponiveisBanco,
+  ]);
 
   const processPdfBatch = async (rawFiles: File[]) => {
     const files = rawFiles.filter(isPdfFile);
@@ -104,6 +190,9 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
 
     setProcessing(true);
     const updatedBanco = { ...sinapiBanco };
+    let updatedPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
+      ...sinapiPorSelo,
+    };
     const createdUnits: MorarBemUnit[] = [];
     let failedCount = 0;
 
@@ -111,13 +200,23 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       for (let i = 0; i < files.length; i++) {
         setProgressMsg(`Lendo PDF ${i + 1}/${files.length}: ${files[i].name}`);
         try {
-          const { unit, novosPrecos } = await processarLaudoPdf(
+          const { unit, seloChave, novosPrecos } = await processarLaudoPdf(
             files[i],
-            updatedBanco
+            updatedBanco,
+            updatedPorSelo
           );
           createdUnits.push(unit);
+          // Atualiza apenas o bucket do Selo correspondente (preserva preços de outros Selos!)
+          updatedPorSelo = mesclarPrecosNoBancoPorSelo(
+            updatedPorSelo,
+            seloChave,
+            novosPrecos
+          );
+          // Preenche o global apenas se o código ainda não existir como referência base
           novosPrecos.forEach((p) => {
-            updatedBanco[p.codigo] = p;
+            if (!updatedBanco[p.codigo]) {
+              updatedBanco[p.codigo] = { ...p, selo: undefined };
+            }
           });
         } catch {
           failedCount += 1;
@@ -126,11 +225,20 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
 
       if (createdUnits.length > 0) {
         onUpdateSinapi(updatedBanco);
-        const nextUnits = [...createdUnits, ...units];
+        onUpdateSinapiPorSelo(updatedPorSelo);
+        const nextUnits = mesclarUnidadesMorarBem(units, createdUnits);
         onChangeUnits(nextUnits);
-        setSelectedId(createdUnits[0].id);
+        const firstMerged =
+          nextUnits.find(
+            (u) =>
+              (createdUnits[0].cabecalho.cpfLimpo &&
+                u.cabecalho.cpfLimpo === createdUnits[0].cabecalho.cpfLimpo) ||
+              (createdUnits[0].nomeArquivoPdf &&
+                u.nomeArquivoPdf === createdUnits[0].nomeArquivoPdf)
+          ) || nextUnits[0];
+        if (firstMerged) setSelectedId(firstMerged.id);
         onToast(
-          `${createdUnits.length} laudo(s) PDF processado(s)${failedCount > 0 ? ` (${failedCount} com erro)` : ''}.`,
+          `${createdUnits.length} laudo(s) PDF processado(s) e atualizado(s) com áreas reais e preços por Selo${failedCount > 0 ? ` (${failedCount} com erro)` : ''}.`,
           'ok'
         );
       } else {
@@ -215,7 +323,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       selected.ambientes,
       selected.valorOriginal,
       selected.limiteOrcamento,
-      sinapiBanco,
+      sinapiDoSeloSelecionado,
       selected.cabecalho.diagnosticoWc
     );
     updateSelected((u) => ({
@@ -225,12 +333,17 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       ),
       complementos: comps,
     }));
-    onToast('Complementos recalculados respeitando o teto de R$ 16.000,00.', 'ok');
+    onToast(
+      `Complementos recalculados com os preços do Selo ${seloAtivoChave}.`,
+      'ok'
+    );
   };
 
   const handleAddComplement = () => {
     if (!selected) return;
-    const base = sinapiBanco['87247'] || Object.values(sinapiBanco)[0];
+    const base =
+      sinapiDoSeloSelecionado['87247'] ||
+      Object.values(sinapiDoSeloSelecionado)[0];
     if (!base) return;
     const novo: ComplementItem = {
       id: uid('comp'),
@@ -242,7 +355,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       quantidade: 1,
       valorUnitario: base.precoUnitario,
       valorTotal: base.precoUnitario,
-      motivoAdicao: 'Adicionado manualmente',
+      motivoAdicao: `Adicionado manualmente (preço Selo ${seloAtivoChave})`,
       incluir: true,
     };
     updateSelected((u) => ({ ...u, complementos: [...u.complementos, novo] }));
@@ -267,6 +380,59 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
     }));
   };
 
+  const handleRunCroquiOcr = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selected) return;
+    setOcrBusy(true);
+    setOcrProgress('Preparando leitura OCR do croqui...');
+    try {
+      const res = await lerCroquiDoPdfOcr(file, (msg) => setOcrProgress(msg));
+      setOcrResultByUnit((prev) => ({ ...prev, [selected.id]: res }));
+      updateSelected((u) => ({
+        ...u,
+        croquiOcr: {
+          peDireito: res.peDireito,
+          areaTotalM2: res.areaTotalM2,
+          cotasCm: res.cotasCm,
+          comodosDetectados: res.comodosDetectados,
+          rawText: res.rawText,
+          ocrAt: new Date().toISOString(),
+        },
+      }));
+      if (res.comodosDetectados.length > 0 || res.peDireito || res.cotasCm.length > 0) {
+        onToast(
+          `OCR concluído: ${res.comodosDetectados.length} cômodo(s), ${res.cotasCm.length} cota(s) e ${res.peDireito ? `PD ${res.peDireito.toFixed(2)} m` : 'PD não detectado'}.`,
+          'ok'
+        );
+      } else {
+        onToast(
+          'Imagem do croqui extraída, mas nenhum texto legível foi detectado automaticamente.',
+          'info'
+        );
+      }
+    } catch {
+      onToast('Falha ao executar OCR no croqui deste PDF.', 'err');
+    } finally {
+      setOcrBusy(false);
+      setOcrProgress('');
+    }
+  };
+
+  const handleApplyCroquiOcr = () => {
+    if (!selected) return;
+    const activeOcr = ocrResultByUnit[selected.id] || selected.croquiOcr;
+    if (!activeOcr) return;
+    updateSelected((u) => ({
+      ...u,
+      ambientes: aplicarOcrNosAmbientes(u.ambientes, activeOcr),
+    }));
+    onToast(
+      `Dimensões do OCR aplicadas ao croqui de ${getSeloUhDisplay(selected)}.`,
+      'ok'
+    );
+  };
+
   const compTotal = selected
     ? selected.complementos
         .filter((c) => c.incluir)
@@ -275,20 +441,13 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   const valorFinal = selected ? selected.valorOriginal + compTotal : 0;
   const estouro = selected ? valorFinal > selected.limiteOrcamento + 0.01 : false;
 
-  const handleExportResumoGeral = async (alsoDrive = false) => {
+  const handleExportResumoGeral = () => {
     if (units.length === 0) {
       onToast('Adicione pelo menos uma UH antes de exportar.', 'info');
       return;
     }
-    const blob = exportarResumoGeralMorarBem(units, sinapiBanco);
+    exportarResumoGeralMorarBem(units, sinapiBanco);
     onToast('00_RESUMO_GERAL_CONSOLIDADO.xlsx gerado (sem colunas Q e R).', 'ok');
-    if (alsoDrive && onUploadBlobToDrive) {
-      await onUploadBlobToDrive(
-        '00_RESUMO_GERAL_CONSOLIDADO.xlsx',
-        blob,
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-    }
   };
 
   return (
@@ -308,7 +467,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Teto R$ 16.000,00 · SINAPI PE · Sem colunas Q e R · Croqui SVG editável
+            Teto R$ 16.200,00 · SINAPI PE · Sem colunas Q e R · Croqui SVG editável
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
             Otimizador Morar Bem PE
@@ -361,22 +520,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => handleExportResumoGeral(false)}
+            onClick={handleExportResumoGeral}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
             <span>Resumo Geral XLSX</span>
           </button>
-          {isDriveConnected && (
-            <button
-              type="button"
-              onClick={() => handleExportResumoGeral(true)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <CloudUpload className="h-4 w-4 text-blue-900" />
-              <span>Drive</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -433,8 +582,8 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-blue-950 truncate">
-                        {u.cabecalho.selo}
+                      <span className="font-mono text-xs font-bold text-blue-950 truncate">
+                        {getSeloUhDisplay(u)}
                       </span>
                       <span className="font-mono text-[11px] font-medium text-slate-600 tabular-nums shrink-0">
                         {formatCurrencyBRL(vf)}
@@ -460,7 +609,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-slate-950">
-                    {selected.cabecalho.selo} · {selected.cabecalho.proprietario}
+                    {getSeloUhDisplay(selected)} · {selected.cabecalho.proprietario}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {selected.cabecalho.poligonal} · {selected.cabecalho.cidade}/
@@ -487,7 +636,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      exportarPlanilhaIndividualUh(selected, sinapiBanco);
+                      exportarPlanilhaIndividualUh(selected, sinapiDoSeloSelecionado);
                       onToast('Planilha individual da UH baixada.', 'ok');
                     }}
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
@@ -573,17 +722,23 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     </h3>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="text-xs font-medium text-slate-600">
-                        Selo Identificador
-                        <input
-                          value={selected.cabecalho.selo}
-                          onChange={(e) =>
-                            updateSelected((u) => ({
-                              ...u,
-                              cabecalho: { ...u.cabecalho, selo: e.target.value },
-                            }))
-                          }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
-                        />
+                        Selo / UH (ex.: A01)
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            value={selected.cabecalho.selo}
+                            onChange={(e) =>
+                              updateSelected((u) => ({
+                                ...u,
+                                cabecalho: { ...u.cabecalho, selo: e.target.value },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                            title="Chave base do Selo usada para isolar a tabela SINAPI (ex.: A, B)"
+                          />
+                          <span className="inline-flex min-h-[38px] items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 font-mono text-xs font-bold text-blue-950 whitespace-nowrap shrink-0">
+                            {getSeloUhDisplay(selected)}
+                          </span>
+                        </div>
                       </label>
                       <label className="text-xs font-medium text-slate-600">
                         Beneficiário
@@ -649,38 +804,81 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       <label className="text-xs font-medium text-slate-600">
                         Diagnóstico WC
                         <select
-                          value={selected.cabecalho.diagnosticoWc}
+                          value={classificarStatusWcBinario(
+                            selected.cabecalho.diagnosticoWc
+                          )}
                           onChange={(e) =>
                             updateSelected((u) => ({
                               ...u,
                               cabecalho: {
                                 ...u.cabecalho,
-                                diagnosticoWc: e.target
-                                  .value as MorarBemUnit['cabecalho']['diagnosticoWc'],
+                                diagnosticoWc: (e.target.value === 'conforme'
+                                  ? 'existente_com_reforma'
+                                  : 'ausente') as MorarBemUnit['cabecalho']['diagnosticoWc'],
                               },
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                          className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm font-semibold ${
+                            classificarStatusWcBinario(
+                              selected.cabecalho.diagnosticoWc
+                            ) === 'conforme'
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                              : 'border-red-300 bg-red-50 text-red-900'
+                          }`}
                         >
+                          <option value="conforme">Conforme</option>
                           <option value="ausente">Ausente</option>
-                          <option value="existente_sem_reforma">
-                            Existente sem reforma
-                          </option>
-                          <option value="existente_com_reforma">
-                            Existente com reforma
-                          </option>
-                          <option value="atendido_complemento">
-                            Atendido via complemento
-                          </option>
-                          <option value="concluido">Concluído</option>
                         </select>
                       </label>
                     </div>
+                    {(() => {
+                      const cross = cruzarCeramicaWc(selected);
+                      return (
+                        <div
+                          className={`rounded-lg border p-3 text-xs ${
+                            cross.ceramicaWcFinal
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                              : 'border-red-200 bg-red-50 text-red-950'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              Cerâmica no WC:{' '}
+                              {cross.ceramicaWcFinal ? 'SIM (Com Cerâmica)' : 'NÃO (Sem Cerâmica)'}
+                            </span>
+                            <span className="font-mono text-[11px] opacity-80">
+                              PDF:{' '}
+                              {cross.ceramicaWcPdf === 'sim'
+                                ? 'Sim'
+                                : cross.ceramicaWcPdf === 'nao'
+                                  ? 'Não'
+                                  : '—'}{' '}
+                              · Excel:{' '}
+                              {cross.ceramicaWcExcel === 'sim'
+                                ? 'Sim'
+                                : cross.ceramicaWcExcel === 'nao'
+                                  ? 'Não'
+                                  : '—'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-700">
+                            {cross.outrosServicosTags.length > 0 ? (
+                              <>
+                                Outros serviços no WC:{' '}
+                                <strong>{cross.outrosServicosTags.join(' · ')}</strong>
+                              </>
+                            ) : (
+                              'Nenhum serviço acessório de WC (bacia, chuveiro, pia) identificado.'
+                            )}
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
                     <h3 className="text-sm font-semibold text-slate-900">
-                      Quadro Resumo Financeiro (Trava R$ 16.000,00)
+                      Quadro Resumo Financeiro (Trava {formatCurrencyBRL(selected.limiteOrcamento)})
                     </h3>
                     <div className="divide-y divide-slate-100 text-sm">
                       <div className="flex justify-between py-2.5">
@@ -925,7 +1123,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                 <select
                                   value={comp.codigoSinapi}
                                   onChange={(e) => {
-                                    const s = sinapiBanco[e.target.value];
+                                    const s = sinapiDoSeloSelecionado[e.target.value];
                                     if (!s) return;
                                     updateSelected((u) => ({
                                       ...u,
@@ -948,9 +1146,9 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                   }}
                                   className="w-72 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                                 >
-                                  {Object.values(sinapiBanco).map((s) => (
+                                  {Object.values(sinapiDoSeloSelecionado).map((s) => (
                                     <option key={s.codigo} value={s.codigo}>
-                                      {s.codigo} — {s.descricao.slice(0, 56)}
+                                      {s.codigo} — {s.descricao.slice(0, 48)} (R$ {s.precoUnitario.toFixed(2)})
                                     </option>
                                   ))}
                                 </select>
@@ -1014,9 +1212,137 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                 </div>
               )}
 
-              {/* SubTab: CROQUI & MEMÓRIA DE CÁLCULO (inclui pontos elétricos!) */}
+              {/* SubTab: CROQUI & MEMÓRIA DE CÁLCULO (inclui pontos elétricos e OCR!) */}
               {subTab === 'memoria' && (
                 <div className="space-y-4">
+                  {/* Card OCR do Croqui do PDF */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                    <input
+                      ref={ocrPdfRef}
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={handleRunCroquiOcr}
+                    />
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <h3 className="text-sm font-semibold text-blue-950">
+                          Leitura do Croqui no PDF (OCR)
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          Lê a imagem do croqui na página 2 do laudo PDF para extrair
+                          pé-direito (PD), área total, cotas em cm e cômodos como Hall
+                          de entrada.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={ocrBusy}
+                        onClick={() => ocrPdfRef.current?.click()}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg bg-blue-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <ScanSearch className="h-4 w-4" />
+                        <span>
+                          {ocrBusy ? ocrProgress || 'Lendo...' : 'Ler Croqui do PDF (OCR)'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const memRes = ocrResultByUnit[selected.id];
+                      const savedOcr = selected.croquiOcr;
+                      const activeOcr = memRes || savedOcr;
+                      if (!activeOcr) return null;
+                      return (
+                        <div className="mt-4 grid gap-4 border-t border-blue-200/70 pt-4 md:grid-cols-12">
+                          {memRes?.previewDataUrl && (
+                            <div className="md:col-span-5">
+                              <img
+                                src={memRes.previewDataUrl}
+                                alt={`Croqui extraído da página ${memRes.pageNumber}`}
+                                className="max-h-64 w-full rounded-lg border border-slate-200 bg-white object-contain"
+                              />
+                            </div>
+                          )}
+                          <div
+                            className={`space-y-3 text-xs ${
+                              memRes?.previewDataUrl ? 'md:col-span-7' : 'md:col-span-12'
+                            }`}
+                          >
+                            <div className="flex flex-wrap gap-3 font-mono text-slate-800">
+                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                                PD:{' '}
+                                <strong>
+                                  {activeOcr.peDireito
+                                    ? `${activeOcr.peDireito.toFixed(2)} m`
+                                    : '—'}
+                                </strong>
+                              </span>
+                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                                Área Total:{' '}
+                                <strong>
+                                  {activeOcr.areaTotalM2
+                                    ? `${activeOcr.areaTotalM2.toFixed(2)} m²`
+                                    : '—'}
+                                </strong>
+                              </span>
+                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                                Cotas (cm):{' '}
+                                <strong>
+                                  {activeOcr.cotasCm.length > 0
+                                    ? activeOcr.cotasCm.slice(0, 12).join(', ')
+                                    : '—'}
+                                </strong>
+                              </span>
+                            </div>
+
+                            {activeOcr.comodosDetectados.length > 0 ? (
+                              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                                <p className="mb-1.5 font-semibold text-slate-800">
+                                  Cômodos detectados ({activeOcr.comodosDetectados.length}):
+                                </p>
+                                <div className="grid gap-1.5 sm:grid-cols-2">
+                                  {activeOcr.comodosDetectados.map((c, idx) => (
+                                    <div
+                                      key={`${c.nome}-${idx}`}
+                                      className="flex items-center justify-between rounded bg-slate-50 px-2.5 py-1 font-mono"
+                                    >
+                                      <span className="text-slate-800">{c.nome}</span>
+                                      <span className="font-semibold text-blue-900">
+                                        {c.areaM2.toFixed(2)} m²
+                                        {c.largura && c.comprimento
+                                          ? ` (${c.largura.toFixed(2)}×${c.comprimento.toFixed(2)})`
+                                          : ''}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-slate-600">
+                                Nenhum par cômodo + área (m²) reconhecido automaticamente.
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleApplyCroquiOcr}
+                                disabled={
+                                  activeOcr.comodosDetectados.length === 0 &&
+                                  !activeOcr.peDireito
+                                }
+                                className="inline-flex min-h-[34px] items-center rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                Aplicar Dimensões no Croqui
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                     <table className="w-full min-w-[980px] border-collapse text-xs">
                       <thead>
@@ -1201,20 +1527,41 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                 </div>
               )}
 
-              {/* SubTab: BANCO DE PREÇOS SINAPI PE */}
+              {/* SubTab: BANCO DE PREÇOS SINAPI PE POR SELO */}
               {subTab === 'banco' && (
                 <div className="space-y-3">
-                  <input
-                    type="text"
-                    value={sinapiSearch}
-                    onChange={(e) => setSinapiSearch(e.target.value)}
-                    placeholder="Filtrar por código SINAPI, grupo ou descrição..."
-                    className="min-h-[38px] w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-600"
-                  />
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <input
+                      type="text"
+                      value={sinapiSearch}
+                      onChange={(e) => setSinapiSearch(e.target.value)}
+                      placeholder="Filtrar por código SINAPI, grupo, descrição ou Selo..."
+                      className="min-h-[38px] w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-600"
+                    />
+                    <select
+                      value={sinapiSeloFilter}
+                      onChange={(e) => setSinapiSeloFilter(e.target.value)}
+                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+                    >
+                      <option value="ativo">
+                        Selo da UH selecionada (Selo {seloAtivoChave})
+                      </option>
+                      <option value="todos">
+                        Todos os Selos (comparar preços diferentes)
+                      </option>
+                      {selosDisponiveisBanco.map((sk) => (
+                        <option key={sk} value={sk}>
+                          Apenas Selo {sk} ({Object.keys(sinapiPorSelo[sk] || {}).length} itens)
+                        </option>
+                      ))}
+                      <option value="global">Tabela de Referência PE (Base)</option>
+                    </select>
+                  </div>
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                    <table className="w-full min-w-[760px] border-collapse text-xs">
+                    <table className="w-full min-w-[820px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-900 text-left text-white">
+                          <th className="px-3 py-3 text-center">Selo</th>
                           <th className="px-3 py-3 text-center">Código</th>
                           <th className="px-3 py-3">Categoria</th>
                           <th className="px-3 py-3">Descrição Oficial</th>
@@ -1224,8 +1571,11 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {sinapiList.map((s) => (
-                          <tr key={s.codigo} className="hover:bg-slate-50">
+                        {sinapiList.map((s, idx) => (
+                          <tr key={`${s.seloOrigem}-${s.codigo}-${idx}`} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 text-center font-mono font-bold text-slate-700 whitespace-nowrap">
+                              {s.seloOrigem}
+                            </td>
                             <td className="px-3 py-2 text-center font-mono font-semibold text-blue-900">
                               {s.codigo}
                             </td>
@@ -1259,7 +1609,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
       <ConfirmModal
         open={Boolean(deleteUnit)}
         title="Excluir unidade habitacional?"
-        description={`Remover "${deleteUnit?.cabecalho.selo} — ${deleteUnit?.cabecalho.proprietario}" e seus complementos do banco local?`}
+        description={`Remover "${deleteUnit ? getSeloUhDisplay(deleteUnit) : ''} — ${deleteUnit?.cabecalho.proprietario}" e seus complementos do banco local?`}
         confirmLabel="Excluir"
         variant="danger"
         onConfirm={() => {

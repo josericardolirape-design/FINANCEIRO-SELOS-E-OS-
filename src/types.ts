@@ -36,6 +36,8 @@ export interface SelosRecord {
   situacaoPagamento: string;
   dataExecucao: string;
   observacoes: string;
+  cpfLimpo?: string;
+  valorPago?: number;
   morarBemId?: string;
   updatedAt: string;
 }
@@ -116,12 +118,98 @@ export interface MorarBemUnit {
   limiteOrcamento: number; // Padrão R$ 16.000,00
   valorOriginal: number;
   saldoInicial: number;
+  fiosPlanilha?: {
+    m15: number;
+    m25: number;
+    m40: number;
+    totalM: number;
+    custoTotal: number;
+    unit15: number;
+    unit25: number;
+    unit40: number;
+    custo15: number;
+    custo25: number;
+    custo40: number;
+    remocaoM: number;
+    eletrodutoM: number;
+    arquivo: string;
+    updatedAt: string;
+  };
+  croquiOcr?: {
+    peDireito?: number;
+    areaTotalM2?: number;
+    cotasCm: number[];
+    comodosDetectados: Array<{
+      nome: string;
+      areaM2: number;
+      ehBanheiro: boolean;
+      largura?: number;
+      comprimento?: number;
+    }>;
+    rawText: string;
+    ocrAt: string;
+  };
+  wcAnaliseExcel?: WcExcelAnalysis;
+  osExcelSnapshot?: OsExcelSnapshot;
+  valorPago?: number;
+  dataPagamento?: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+export type OsServiceCategory =
+  | 'fachada'
+  | 'eletrica'
+  | 'coberta'
+  | 'reboco'
+  | 'ceramica_wc'
+  | 'ceramica_casa'
+  | 'forro'
+  | 'pintura'
+  | 'esquadrias'
+  | 'hidraulica_wc'
+  | 'outros';
+
+export interface OsExcelSnapshot {
+  arquivo: string;
+  cpfLimpo: string;
+  seloUh: string;
+  proprietario: string;
+  totalReportado: number;
+  totalCalculado: number;
+  erroSoma: number;
+  itens: ServiceItem[];
+  updatedAt: string;
+}
+
+export interface WcServiceSummaryItem {
+  codigoSinapi: string;
+  descricao: string;
+  categoria: string;
+  unidade: string;
+  quantidade: number;
+  valorTotal: number;
+  tipo: 'ceramica_piso' | 'ceramica_parede' | 'ceramica_outro' | 'outro_wc';
+  tag?: string;
+  origem: 'pdf' | 'excel';
+}
+
+export interface WcExcelAnalysis {
+  arquivo: string;
+  temCeramicaWc: boolean;
+  areaCeramicaPisoM2: number;
+  areaCeramicaParedeM2: number;
+  valorCeramicaWc: number;
+  outrosServicosTags: string[];
+  itensCeramica: WcServiceSummaryItem[];
+  itensOutrosWc: WcServiceSummaryItem[];
+  valorTotalWc: number;
   updatedAt: string;
 }
 
 export interface SinapiPriceEntry {
   codigo: string;
+  selo?: string;
   categoria: string;
   descricao: string;
   unidade: string;
@@ -209,6 +297,7 @@ export interface WcSurveyRecord {
   id: string;
   seloUh: string;
   beneficiario: string;
+  cpf?: string;
   municipio: string;
   nucleo: string;
   poligonal: string;
@@ -233,6 +322,7 @@ export interface AppDatabase {
   selosRecords: SelosRecord[];
   morarBemUnits: MorarBemUnit[];
   sinapiBanco: Record<string, SinapiPriceEntry>;
+  sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>>;
   wireFormula: WireFormulaParams;
   wireMeasurements: WireMeasurement[];
   wcSurveys: WcSurveyRecord[];

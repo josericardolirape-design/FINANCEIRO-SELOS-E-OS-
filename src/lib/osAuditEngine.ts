@@ -1,0 +1,856 @@
+import * as XLSX from 'xlsx';
+import type {
+  MorarBemUnit,
+  OsExcelSnapshot,
+  OsServiceCategory,
+  ServiceItem,
+  SinapiPriceEntry,
+  WcExcelAnalysis,
+} from '../types';
+import { parseNomeArquivoLaudo } from './morarBemEngine';
+import { analisarServicosWc } from './wcCeramicEngine';
+import { normalizarChaveSelo } from './sinapiDictionary';
+import { uid } from './db';
+
+export const OS_SERVICE_META: Record<
+  OsServiceCategory,
+  { label: string; shortLabel: string; colorClass: string; order: number }
+> = {
+  fachada: {
+    label: 'Fachada',
+    shortLabel: 'Fachada',
+    colorClass: 'bg-indigo-50 text-indigo-900 border-indigo-200',
+    order: 1,
+  },
+  coberta: {
+    label: 'Coberta / Telhado',
+    shortLabel: 'Coberta',
+    colorClass: 'bg-amber-50 text-amber-900 border-amber-200',
+    order: 2,
+  },
+  eletrica: {
+    label: 'Elétrica',
+    shortLabel: 'Elétrica',
+    colorClass: 'bg-yellow-50 text-yellow-900 border-yellow-200',
+    order: 3,
+  },
+  reboco: {
+    label: 'Reboco / Emboço',
+    shortLabel: 'Reboco',
+    colorClass: 'bg-stone-100 text-stone-900 border-stone-200',
+    order: 4,
+  },
+  ceramica_wc: {
+    label: 'Cerâmica WC',
+    shortLabel: 'Cerâm. WC',
+    colorClass: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+    order: 5,
+  },
+  ceramica_casa: {
+    label: 'Cerâmica Casa',
+    shortLabel: 'Cerâm. Casa',
+    colorClass: 'bg-teal-50 text-teal-900 border-teal-200',
+    order: 6,
+  },
+  forro: {
+    label: 'Forro (PVC/Gesso)',
+    shortLabel: 'Forro',
+    colorClass: 'bg-sky-50 text-sky-900 border-sky-200',
+    order: 7,
+  },
+  pintura: {
+    label: 'Pintura Interna',
+    shortLabel: 'Pintura',
+    colorClass: 'bg-violet-50 text-violet-900 border-violet-200',
+    order: 8,
+  },
+  hidraulica_wc: {
+    label: 'Louças / Hidr. WC',
+    shortLabel: 'Hidr./Louç.',
+    colorClass: 'bg-cyan-50 text-cyan-900 border-cyan-200',
+    order: 9,
+  },
+  esquadrias: {
+    label: 'Esquadrias / Portas',
+    shortLabel: 'Esquadrias',
+    colorClass: 'bg-slate-100 text-slate-900 border-slate-200',
+    order: 10,
+  },
+  outros: {
+    label: 'Outros / Preliminares',
+    shortLabel: 'Outros',
+    colorClass: 'bg-slate-50 text-slate-700 border-slate-200',
+    order: 11,
+  },
+};
+
+const CODIGOS_CERAMICA_PISO_WC = new Set([
+  '87246', '87247', '87248', '87249', '87250',
+]);
+const CODIGOS_CERAMICA_PISO_CASA = new Set([
+  '87251', '87252', '87253', '87254', '87255', '87256', '87257', '87258', '87259',
+]);
+const CODIGOS_CERAMICA_PAREDE = new Set([
+  '87260', '87261', '87262', '87263', '87264', '87265', '87266', '87267', '87268', '87269', '87270',
+]);
+
+function norm(s: string): string {
+  return String(s || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isWcContextText(ctx: string): boolean {
+  return /\b(BWC|BANHEIR|WC|SANIT|VASO|BACIA|CHUVEIRO|DUCHA|LAVATOR|RALO\s+SIFON|ASSENTO\s+SANIT|CAIXA\s+ACOPL|KIT\s+ACESSOR|BOX\s+DE\s+VIDRO|BOX\s+BLINDEX)\b/.test(
+    ctx
+  );
+}
+
+function isCeramicText(cod: string, ctx: string): boolean {
+  if (/\b(REMOCAO|DEMOLICAO|RETIRADA|ARRANCAMENTO)\b/.test(ctx)) return false;
+  if (
+    CODIGOS_CERAMICA_PISO_WC.has(cod) ||
+    CODIGOS_CERAMICA_PISO_CASA.has(cod) ||
+    CODIGOS_CERAMICA_PAREDE.has(cod)
+  ) {
+    return true;
+  }
+  return /\b(REVESTIMENTO\s+CERAM|PISO\s+CERAM|CERAMICA|CERAMICO|AZULEJ|PORCELANAT|PLACAS?\s+TIPO\s+ESMALTAD|PLACA\s+ESMALTAD)\b/.test(
+    ctx
+  );
+}
+
+export interface CeramicInference {
+  local: 'ceramica_wc' | 'ceramica_casa';
+  confiancaPct: number;
+  justificativas: string[];
+}
+
+/**
+ * Infere probabilisticamente (até 90% por quantitativo/croqui, até 98% por menção explícita)
+ * se um item de cerâmica foi aplicado no WC ou no restante da casa.
+ */
+export function inferirLocalCeramica(
+  item: Pick<ServiceItem, 'codigoSinapi' | 'categoria' | 'descricao' | 'unidade' | 'quantidade'>,
+  index: number,
+  allItems: Array<Pick<ServiceItem, 'codigoSinapi' | 'categoria' | 'descricao'>>,
+  unit?: MorarBemUnit
+): CeramicInference {
+  const cod = String(item.codigoSinapi || '').trim().toUpperCase();
+  const ctx = norm(`${item.categoria} ${item.descricao}`);
+  const descN = norm(item.descricao);
+  const qtd = Number(item.quantidade) || 0;
+  const isParede =
+    CODIGOS_CERAMICA_PAREDE.has(cod) || /\b(PAREDE|AZULEJ|VERTICAL)\b/.test(descN);
+
+  const just: string[] = [];
+  let scoreWc = 0;
+  let scoreCasa = 0;
+
+  // 1) Menção explícita no texto
+  if (/\b(BWC|BANHEIR|WC|SANIT|LAVABO|MOLHAD|BOX)\b/.test(ctx)) {
+    return {
+      local: 'ceramica_wc',
+      confiancaPct: 98,
+      justificativas: ['Descrição/categoria cita explicitamente WC/Banheiro.'],
+    };
+  }
+  if (/\b(SALA|QUARTO|DORMITOR|CIRCULAC|CORREDOR|COZINHA|AREA\s+DE\s+SERV|VARANDA|CASA\s+TODA|GERAL)\b/.test(ctx)) {
+    return {
+      local: 'ceramica_casa',
+      confiancaPct: 95,
+      justificativas: ['Descrição/categoria cita explicitamente ambiente fora do WC.'],
+    };
+  }
+
+  // 2) Cruzamento quantitativo (m²) com áreas do croqui/OCR da UH
+  const ambWc = unit?.ambientes?.find((a) => a.ehBanheiro);
+  const ocrWc = unit?.croquiOcr?.comodosDetectados?.find((c) => c.ehBanheiro);
+  const wcArea = ocrWc?.areaM2 || ambWc?.areaM2 || 2.8;
+  const wcPerim =
+    ambWc && ambWc.largura > 0 && ambWc.comprimento > 0
+      ? 2 * (ambWc.largura + ambWc.comprimento)
+      : Math.sqrt(wcArea) * 4.1;
+  const wcWallArea = wcPerim * Math.min(2.2, unit?.croquiOcr?.peDireito || ambWc?.peDireito || 2.5) * 0.85;
+
+  const nonWcRooms = unit?.ambientes?.filter((a) => !a.ehBanheiro) || [];
+  const areaCasaSemWc =
+    nonWcRooms.reduce((a, r) => a + r.areaM2, 0) ||
+    Math.max(0, (unit?.croquiOcr?.areaTotalM2 || 0) - wcArea);
+
+  if (qtd > 0) {
+    if (!isParede) {
+      // Piso cerâmico
+      if (Math.abs(qtd - wcArea) / Math.max(1, wcArea) <= 0.25) {
+        scoreWc += 46;
+        just.push(`Qtd (${qtd.toFixed(2)} m²) bate com área do WC no croqui (~${wcArea.toFixed(2)} m²).`);
+      } else if (qtd <= 5.5) {
+        scoreWc += 34;
+        just.push(`Área típica de piso de banheiro (${qtd.toFixed(2)} m² ≤ 5,5 m²).`);
+      } else if (qtd <= 8.5) {
+        scoreWc += 10;
+        scoreCasa += 14;
+        just.push(`Área intermediária (${qtd.toFixed(2)} m²): possível WC amplo ou cozinha.`);
+      } else if (areaCasaSemWc > 0 && Math.abs(qtd - areaCasaSemWc) / areaCasaSemWc <= 0.3) {
+        scoreCasa += 46;
+        just.push(`Qtd (${qtd.toFixed(2)} m²) compatível com área da casa (~${areaCasaSemWc.toFixed(1)} m²).`);
+      } else if (qtd > 12) {
+        scoreCasa += 40;
+        just.push(`Área elevada (${qtd.toFixed(2)} m² > 12 m²): característica de piso da casa.`);
+      }
+    } else {
+      // Parede cerâmica / azulejo
+      if (Math.abs(qtd - wcWallArea) / Math.max(1, wcWallArea) <= 0.28) {
+        scoreWc += 42;
+        just.push(`Parede (${qtd.toFixed(2)} m²) bate com perímetro revestido do WC (~${wcWallArea.toFixed(1)} m²).`);
+      } else if (qtd <= 20) {
+        scoreWc += 28;
+        just.push(`Metragem típica de parede de WC (${qtd.toFixed(2)} m² ≤ 20 m²).`);
+      } else {
+        scoreCasa += 24;
+        just.push(`Parede extensa (${qtd.toFixed(2)} m² > 20 m²): provável cozinha/área interna.`);
+      }
+    }
+  }
+
+  // 3) Faixa SINAPI (PE)
+  if (CODIGOS_CERAMICA_PISO_WC.has(cod)) {
+    scoreWc += 20;
+    just.push(`Código SINAPI ${cod} associado a ambiente pequeno (< 10 m²).`);
+  } else if (CODIGOS_CERAMICA_PISO_CASA.has(cod)) {
+    scoreCasa += 22;
+    just.push(`Código SINAPI ${cod} associado a ambientes maiores (> 10 m²).`);
+  } else if (CODIGOS_CERAMICA_PAREDE.has(cod)) {
+    scoreWc += 18;
+    just.push(`Código SINAPI ${cod} de revestimento cerâmico de parede.`);
+  }
+
+  // 4) Vizinhança na planilha/laudo (±3 linhas)
+  let vizWc = false;
+  let vizCasa = false;
+  for (let j = Math.max(0, index - 3); j <= Math.min(allItems.length - 1, index + 3); j++) {
+    if (j === index) continue;
+    const nCtx = norm(`${allItems[j].categoria} ${allItems[j].descricao}`);
+    if (isWcContextText(nCtx)) vizWc = true;
+    if (/\b(FORRO|SALA|QUARTO|CONTRAPISO|FACHADA|TELHA)\b/.test(nCtx)) vizCasa = true;
+  }
+  if (vizWc) {
+    scoreWc += 24;
+    just.push('Item listado junto a serviços/louças de WC no laudo.');
+  }
+  if (vizCasa && !vizWc) {
+    scoreCasa += 14;
+    just.push('Item listado junto a serviços gerais da casa.');
+  }
+
+  const totalScore = scoreWc + scoreCasa;
+  if (totalScore === 0) {
+    return {
+      local: isParede ? 'ceramica_wc' : 'ceramica_casa',
+      confiancaPct: 55,
+      justificativas: ['Sem referência explícita ou área do croqui; estimado pelo tipo.'],
+    };
+  }
+
+  const local = scoreWc >= scoreCasa ? 'ceramica_wc' : 'ceramica_casa';
+  const win = Math.max(scoreWc, scoreCasa);
+  const rawPct = Math.round(52 + (win / Math.max(1, totalScore)) * 38);
+  const confiancaPct = Math.min(90, Math.max(55, rawPct));
+
+  return {
+    local,
+    confiancaPct,
+    justificativas: just,
+  };
+}
+
+export function classificarServicoOs(
+  item: ServiceItem,
+  index: number,
+  allItems: ServiceItem[],
+  unit?: MorarBemUnit
+): { category: OsServiceCategory; ceramicInference?: CeramicInference } {
+  const cod = String(item.codigoSinapi || '').trim().toUpperCase();
+  const descN = norm(item.descricao);
+  const catN = norm(item.categoria);
+  const ctx = `${catN} ${descN}`;
+
+  // 1) Cerâmica (prioriza inferência WC vs Casa)
+  if (isCeramicText(cod, ctx)) {
+    const inf = inferirLocalCeramica(item, index, allItems, unit);
+    return { category: inf.local, ceramicInference: inf };
+  }
+
+  // 2) Hidráulica / Louças WC
+  if (isWcContextText(ctx) && !/\b(CABO|FIO|DISJUNTOR|ELETRODUTO|TOMADA|INTERRUPTOR)\b/.test(ctx)) {
+    return { category: 'hidraulica_wc' };
+  }
+
+  // 3) Fachada
+  if (
+    cod === 'COMP.11' ||
+    cod === '87775' ||
+    /\b(FACHADA|EXTERNA|EXTERNO|MURO|PLACA\s+DE\s+IDENTIFIC|CAL\s+PARA\s+PINTURA\s+EXT)\b/.test(ctx)
+  ) {
+    return { category: 'fachada' };
+  }
+
+  // 4) Coberta / Telhado
+  if (
+    /\b(TELHA|TELHADO|TELHAMENTO|TRAMA\s+DE\s+MADEIRA|CUMEEIRA|CALHA|MADEIRAMENTO|COBERTA|COBERTURA|MANTA\s+ASFALT|RIPAS|CAIBROS|TERCAS)\b/.test(
+      ctx
+    )
+  ) {
+    return { category: 'coberta' };
+  }
+
+  // 5) Forro
+  if (/\b(FORRO|GESSO|PVC\s+FRISAD|REGUAS?\s+DE\s+PVC)\b/.test(ctx)) {
+    return { category: 'forro' };
+  }
+
+  // 6) Elétrica
+  if (
+    /\b(ELETRIC|FIO|CABO\s+DE\s+COBRE|CABO\s+FLEX|CONDUTOR|DISJUNTOR|ELETRODUTO|TOMADA|INTERRUPTOR|LUMINAR|PLAFON|LAMPADA|QUADRO\s+DE\s+DISTRIB|QDC|CIRCUITO)\b/.test(
+      ctx
+    )
+  ) {
+    return { category: 'eletrica' };
+  }
+
+  // 7) Esquadrias / Portas / Janelas / Grades
+  if (
+    /\b(PORTA|JANELA|GRADE\s+DE\s+FERRO|GRADIL|ESQUADRIA|FECHADURA|VIDRO|BASCULANTE|VENEZIANA|PORTAO)\b/.test(
+      ctx
+    )
+  ) {
+    return { category: 'esquadrias' };
+  }
+
+  // 8) Reboco / Emboço / Chapisco
+  if (/\b(CHAPISCO|EMBOCO|REBOCO|MASSA\s+UNICA|REGULARIZAC.*PAREDE)\b/.test(ctx)) {
+    return { category: 'reboco' };
+  }
+
+  // 9) Pintura
+  if (/\b(PINTURA|TINTA|SELADOR|MASSA\s+CORRIDA|MASSA\s+ACRILIC|TEXTURA|LATEX|ESMALTE\s+SINTET)\b/.test(ctx)) {
+    return { category: 'pintura' };
+  }
+
+  return { category: 'outros' };
+}
+
+export interface LineCalcError {
+  codigoSinapi: string;
+  descricao: string;
+  quantidade: number;
+  valorUnitario: number;
+  valorInformado: number;
+  valorEsperado: number;
+  diferenca: number;
+}
+
+export interface CalcAuditResult {
+  totalItens: number;
+  somaRealItens: number;
+  totalReportado: number;
+  erroSomaHeader: number; // somaReal - reportado
+  errosLinha: LineCalcError[];
+  temErro: boolean;
+}
+
+export function auditarCalculoItens(
+  itens: ServiceItem[],
+  totalReportadoHeader: number
+): CalcAuditResult {
+  const errosLinha: LineCalcError[] = [];
+  let somaReal = 0;
+
+  for (const it of itens) {
+    const qtd = Number(it.quantidade) || 0;
+    const unit = Number(it.valorUnitario) || 0;
+    const informado = Number(it.valorTotal) || 0;
+    somaReal += informado;
+
+    if (qtd > 0 && unit > 0) {
+      const esperado = Number((qtd * unit).toFixed(2));
+      const dif = Number((informado - esperado).toFixed(2));
+      if (Math.abs(dif) > 0.05) {
+        errosLinha.push({
+          codigoSinapi: it.codigoSinapi || '—',
+          descricao: it.descricao,
+          quantidade: qtd,
+          valorUnitario: unit,
+          valorInformado: informado,
+          valorEsperado: esperado,
+          diferenca: dif,
+        });
+      }
+    }
+  }
+
+  const somaRealItens = Number(somaReal.toFixed(2));
+  const totalReportado = Number((totalReportadoHeader || 0).toFixed(2));
+  const erroSomaHeader =
+    totalReportado > 0 ? Number((somaRealItens - totalReportado).toFixed(2)) : 0;
+
+  return {
+    totalItens: itens.length,
+    somaRealItens,
+    totalReportado,
+    erroSomaHeader,
+    errosLinha,
+    temErro: errosLinha.length > 0 || Math.abs(erroSomaHeader) > 0.5,
+  };
+}
+
+export interface ItemDivergence {
+  codigoSinapi: string;
+  descricao: string;
+  tipo: 'so_pdf' | 'so_excel' | 'qtd_dif' | 'unit_dif' | 'total_dif';
+  qtdPdf: number;
+  qtdExcel: number;
+  unitPdf: number;
+  unitExcel: number;
+  totalPdf: number;
+  totalExcel: number;
+  diferencaTotal: number;
+}
+
+export function compararItensPdfExcel(
+  pdfItens: ServiceItem[],
+  excelItens: ServiceItem[]
+): ItemDivergence[] {
+  const usedExcel = new Set<number>();
+  const divs: ItemDivergence[] = [];
+
+  const matchKey = (it: ServiceItem) => {
+    const c = String(it.codigoSinapi || '').trim().toUpperCase();
+    if (c && c !== '-' && c !== '—') return `COD:${c}`;
+    return `DESC:${norm(it.descricao).slice(0, 32)}`;
+  };
+
+  for (const p of pdfItens) {
+    const pk = matchKey(p);
+    let idx = excelItens.findIndex(
+      (e, i) => !usedExcel.has(i) && matchKey(e) === pk
+    );
+    if (idx < 0) {
+      const pDesc = norm(p.descricao).slice(0, 26);
+      if (pDesc.length >= 10) {
+        idx = excelItens.findIndex(
+          (e, i) =>
+            !usedExcel.has(i) &&
+            (norm(e.descricao).includes(pDesc) || pDesc.includes(norm(e.descricao).slice(0, 20)))
+        );
+      }
+    }
+
+    if (idx < 0) {
+      divs.push({
+        codigoSinapi: p.codigoSinapi || '—',
+        descricao: p.descricao,
+        tipo: 'so_pdf',
+        qtdPdf: p.quantidade,
+        qtdExcel: 0,
+        unitPdf: p.valorUnitario,
+        unitExcel: 0,
+        totalPdf: p.valorTotal,
+        totalExcel: 0,
+        diferencaTotal: p.valorTotal,
+      });
+      continue;
+    }
+
+    usedExcel.add(idx);
+    const e = excelItens[idx];
+    const dQtd = Math.abs(p.quantidade - e.quantidade);
+    const dUnit = Math.abs(p.valorUnitario - e.valorUnitario);
+    const dTot = Number((p.valorTotal - e.valorTotal).toFixed(2));
+
+    if (dTot !== 0 && Math.abs(dTot) > 0.1) {
+      let tipo: ItemDivergence['tipo'] = 'total_dif';
+      if (dUnit > 0.05) tipo = 'unit_dif';
+      else if (dQtd > 0.02) tipo = 'qtd_dif';
+      divs.push({
+        codigoSinapi: p.codigoSinapi || e.codigoSinapi || '—',
+        descricao: p.descricao || e.descricao,
+        tipo,
+        qtdPdf: p.quantidade,
+        qtdExcel: e.quantidade,
+        unitPdf: p.valorUnitario,
+        unitExcel: e.valorUnitario,
+        totalPdf: p.valorTotal,
+        totalExcel: e.valorTotal,
+        diferencaTotal: dTot,
+      });
+    }
+  }
+
+  excelItens.forEach((e, i) => {
+    if (usedExcel.has(i)) return;
+    divs.push({
+      codigoSinapi: e.codigoSinapi || '—',
+      descricao: e.descricao,
+      tipo: 'so_excel',
+      qtdPdf: 0,
+      qtdExcel: e.quantidade,
+      unitPdf: 0,
+      unitExcel: e.valorUnitario,
+      totalPdf: 0,
+      totalExcel: e.valorTotal,
+      diferencaTotal: Number((-e.valorTotal).toFixed(2)),
+    });
+  });
+
+  return divs.sort((a, b) => Math.abs(b.diferencaTotal) - Math.abs(a.diferencaTotal));
+}
+
+function parseNum(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val === null || val === undefined) return 0;
+  let s = String(val)
+    .replace(/R\$/gi, '')
+    .replace(/\b(?:M²|M2|M³|M3|UN|UND|CJ|M)\b/gi, '')
+    .replace(/\s+/g, '')
+    .trim();
+  if (!s || s === '-' || s === '--') return 0;
+  if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  const n = Number.parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Lê uma planilha Excel (.xlsx/.xls/.csv) de OS individual completa:
+ * extrai TODOS os itens (código, descrição, unidade, qtd, unitário, total),
+ * total reportado, CPF, Selo/UH, análise de cerâmica WC e preços unitários p/ banco SINAPI por Selo.
+ */
+export async function importarOsExcelIndividual(file: File): Promise<{
+  snapshot: OsExcelSnapshot;
+  wcAnalysis: WcExcelAnalysis;
+  sinapiEntries: SinapiPriceEntry[];
+}> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+
+  const orderedSheets = [...wb.SheetNames].sort((a, b) => {
+    const score = (n: string) => {
+      const u = n.toUpperCase();
+      if (u.includes('LAUDO_ORIGINAL') || u.includes('ORCAMENTO')) return 0;
+      if (u.includes('COMPLEMENTO')) return 1;
+      if (u.includes('RESUMO')) return 2;
+      if (u.includes('BANCO') || u.includes('MEMORIA') || u.includes('CROQUI')) return 9;
+      return 3;
+    };
+    return score(a) - score(b);
+  });
+
+  const parsedFn = parseNomeArquivoLaudo(file.name);
+  let headerCpf = parsedFn.cpfLimpo || '';
+  let totalReportado = 0;
+  const itens: ServiceItem[] = [];
+
+  for (const sheetName of orderedSheets) {
+    const upName = sheetName.toUpperCase();
+    if (
+      upName.includes('BANCO_PRECO') ||
+      upName.includes('BANCO_SERVICO') ||
+      upName.includes('MEMORIA') ||
+      upName.includes('CROQUI')
+    ) {
+      continue;
+    }
+
+    const ws = wb.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (rows.length === 0) continue;
+
+    // CPF nas primeiras linhas
+    if (!headerCpf) {
+      for (let r = 0; r < Math.min(20, rows.length); r++) {
+        const lineText = (rows[r] || []).map((c) => String(c || '')).join(' ');
+        const cpfM = lineText.match(/\b(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b/);
+        if (cpfM) {
+          const d = cpfM[1].replace(/\D/g, '');
+          if (d.length === 11) {
+            headerCpf = d;
+            break;
+          }
+        }
+      }
+    }
+
+    let colCod = -1;
+    let colCat = -1;
+    let colDesc = -1;
+    let colUnd = -1;
+    let colQtd = -1;
+    let colUnit = -1;
+    let colTot = -1;
+    let startRow = -1;
+
+    for (let r = 0; r < Math.min(35, rows.length); r++) {
+      const normRow = (rows[r] || []).map((c) => norm(String(c || '')).toLowerCase());
+      const fCod = normRow.findIndex(
+        (c) => c.includes('sinapi') || c.includes('codigo') || c === 'cod' || c === 'cod.'
+      );
+      const fDesc = normRow.findIndex(
+        (c) =>
+          c.includes('descri') ||
+          c.includes('discrimin') ||
+          c.includes('servico') ||
+          c.includes('item')
+      );
+      const fQtd = normRow.findIndex((c) => c.includes('qtd') || c.includes('quant'));
+      if ((fCod >= 0 || fDesc >= 0) && fQtd >= 0) {
+        colCod = fCod;
+        colDesc = fDesc;
+        colQtd = fQtd;
+        colCat = normRow.findIndex(
+          (c) => c.includes('categ') || c.includes('grupo') || c.includes('ambien')
+        );
+        colUnd = normRow.findIndex((c) => c === 'un' || c === 'und' || c.includes('unid'));
+        colUnit = normRow.findIndex(
+          (c) => c.includes('unit') || c.includes('p.unit') || c.includes('preco unit')
+        );
+        colTot = normRow.findIndex(
+          (c) => c.includes('total') || c.includes('v.total') || c.includes('valor tot')
+        );
+        startRow = r + 1;
+        break;
+      }
+    }
+
+    if (startRow < 0) continue;
+
+    for (let r = startRow; r < rows.length; r++) {
+      const row = rows[r] || [];
+      if (row.every((c) => String(c || '').trim() === '')) continue;
+
+      const cod = colCod >= 0 ? String(row[colCod] || '').trim() : '';
+      const cat = colCat >= 0 ? String(row[colCat] || '').trim() : '';
+      const desc = colDesc >= 0 ? String(row[colDesc] || '').trim() : '';
+      const und = colUnd >= 0 ? String(row[colUnd] || '').trim() : 'UN';
+      const qtd = colQtd >= 0 ? parseNum(row[colQtd]) : 0;
+      const unitP = colUnit >= 0 ? parseNum(row[colUnit]) : 0;
+      const tot = colTot >= 0 ? parseNum(row[colTot]) : 0;
+
+      const rowJoined = norm(row.map((c) => String(c || '')).join(' '));
+      if (/^(SUBTOTAL|TOTAL\s+GERAL|VALOR\s+TOTAL|TOTAL\s+DO\s+LAUDO|TOTAL\s+DA\s+OS|TOTAL\s+ORCAD)/.test(norm(desc)) ||
+          /\b(TOTAL\s+GERAL|VALOR\s+TOTAL\s+DA\s+OS|TOTAL\s+DO\s+LAUDO)\b/.test(rowJoined)) {
+        const cand = tot > 0 ? tot : Math.max(...row.map((c) => parseNum(c)).filter((n) => n > 100 && n < 500000));
+        if (Number.isFinite(cand) && cand > totalReportado) {
+          totalReportado = cand;
+        }
+        continue;
+      }
+
+      if (!desc || desc.length < 4) continue;
+      if (qtd <= 0 && tot <= 0 && unitP <= 0) continue;
+
+      const finalTot = tot > 0 ? tot : Number((qtd * unitP).toFixed(2));
+      const finalUnit = unitP > 0 ? unitP : qtd > 0 ? Number((finalTot / qtd).toFixed(2)) : 0;
+
+      itens.push({
+        id: uid('xlsi'),
+        codigoSinapi: cod || '-',
+        categoria: cat || sheetName,
+        descricao: desc,
+        unidade: und || 'UN',
+        quantidade: qtd,
+        valorUnitario: finalUnit,
+        valorTotal: finalTot,
+      });
+    }
+
+    if (
+      itens.length >= 5 &&
+      (upName.includes('LAUDO_ORIGINAL') || upName.includes('ORCAMENTO'))
+    ) {
+      break;
+    }
+  }
+
+  const totalCalculado = Number(itens.reduce((a, it) => a + it.valorTotal, 0).toFixed(2));
+  const finalReportado = totalReportado > 0 ? Number(totalReportado.toFixed(2)) : totalCalculado;
+  const erroSoma = Number((totalCalculado - finalReportado).toFixed(2));
+
+  const wcRes = analisarServicosWc(itens, 'excel');
+  const seloNorm = normalizarChaveSelo(parsedFn.seloUh || parsedFn.selo || '');
+
+  const sinapiEntries: SinapiPriceEntry[] = itens
+    .filter((it) => it.codigoSinapi && it.codigoSinapi !== '-' && it.valorUnitario > 0)
+    .map((it) => ({
+      codigo: it.codigoSinapi.trim().toUpperCase(),
+      selo: seloNorm,
+      categoria: it.categoria,
+      descricao: it.descricao,
+      unidade: it.unidade,
+      precoUnitario: it.valorUnitario,
+      ocorrencias: 1,
+      laudos: [file.name],
+    }));
+
+  return {
+    snapshot: {
+      arquivo: file.name,
+      cpfLimpo: headerCpf,
+      seloUh: parsedFn.matchedPattern ? parsedFn.seloUh : '',
+      proprietario: parsedFn.matchedPattern ? parsedFn.proprietario : '',
+      totalReportado: finalReportado,
+      totalCalculado,
+      erroSoma,
+      itens,
+      updatedAt: new Date().toISOString(),
+    },
+    wcAnalysis: {
+      arquivo: file.name,
+      temCeramicaWc: wcRes.temCeramicaWc,
+      areaCeramicaPisoM2: wcRes.areaCeramicaPisoM2,
+      areaCeramicaParedeM2: wcRes.areaCeramicaParedeM2,
+      valorCeramicaWc: wcRes.valorCeramicaWc,
+      outrosServicosTags: wcRes.outrosServicosTags,
+      itensCeramica: wcRes.itensCeramica,
+      itensOutrosWc: wcRes.itensOutrosWc,
+      valorTotalWc: wcRes.valorTotalWc,
+      updatedAt: new Date().toISOString(),
+    },
+    sinapiEntries,
+  };
+}
+
+export interface CategorySummary {
+  category: OsServiceCategory;
+  label: string;
+  count: number;
+  totalValor: number;
+  confiancaMedia?: number;
+  justificativaTop?: string;
+}
+
+export interface OsServiceAuditSummary {
+  categorias: CategorySummary[];
+  calculoPdf: CalcAuditResult | null;
+  calculoExcel: CalcAuditResult | null;
+  divergenciasItens: ItemDivergence[];
+  ceramicaWcInferida: boolean;
+  ceramicaWcConfiancaPct: number;
+  ceramicaWcJustificativa: string;
+  omissaoCeramicaWc: boolean;
+  custoCeramicaWcEstimado: number;
+  temAlgumErroCalculo: boolean;
+}
+
+export function auditarServicosUnidade(
+  unit: MorarBemUnit | undefined,
+  sinapiDoSelo: Record<string, SinapiPriceEntry>
+): OsServiceAuditSummary {
+  const emptyCalc: CalcAuditResult | null = null;
+  if (!unit) {
+    return {
+      categorias: [],
+      calculoPdf: emptyCalc,
+      calculoExcel: emptyCalc,
+      divergenciasItens: [],
+      ceramicaWcInferida: false,
+      ceramicaWcConfiancaPct: 0,
+      ceramicaWcJustificativa: '',
+      omissaoCeramicaWc: false,
+      custoCeramicaWcEstimado: 0,
+      temAlgumErroCalculo: false,
+    };
+  }
+
+  const allPdfItems = [...unit.itens, ...unit.complementos.filter((c) => c.incluir)];
+  const calculoPdf = allPdfItems.length > 0 ? auditarCalculoItens(allPdfItems, unit.valorOriginal) : null;
+  const calculoExcel = unit.osExcelSnapshot
+    ? auditarCalculoItens(unit.osExcelSnapshot.itens, unit.osExcelSnapshot.totalReportado)
+    : null;
+  const divergenciasItens =
+    allPdfItems.length > 0 && unit.osExcelSnapshot && unit.osExcelSnapshot.itens.length > 0
+      ? compararItensPdfExcel(allPdfItems, unit.osExcelSnapshot.itens)
+      : [];
+
+  // Classificação nas categorias principais (usa PDF; se vazio, usa Excel OS snapshot)
+  const sourceItems = allPdfItems.length > 0 ? allPdfItems : unit.osExcelSnapshot?.itens || [];
+  const map = new Map<
+    OsServiceCategory,
+    { count: number; total: number; confSum: number; confCount: number; just: string }
+  >();
+
+  let bestWcConf = 0;
+  let bestWcJust = '';
+
+  sourceItems.forEach((it, idx) => {
+    const res = classificarServicoOs(it, idx, sourceItems, unit);
+    const cur = map.get(res.category) || {
+      count: 0,
+      total: 0,
+      confSum: 0,
+      confCount: 0,
+      just: '',
+    };
+    cur.count += 1;
+    cur.total += Number(it.valorTotal) || 0;
+    if (res.ceramicInference) {
+      cur.confSum += res.ceramicInference.confiancaPct;
+      cur.confCount += 1;
+      if (!cur.just && res.ceramicInference.justificativas[0]) {
+        cur.just = res.ceramicInference.justificativas[0];
+      }
+      if (
+        res.category === 'ceramica_wc' &&
+        res.ceramicInference.confiancaPct > bestWcConf
+      ) {
+        bestWcConf = res.ceramicInference.confiancaPct;
+        bestWcJust = res.ceramicInference.justificativas[0] || '';
+      }
+    }
+    map.set(res.category, cur);
+  });
+
+  const categorias: CategorySummary[] = Array.from(map.entries())
+    .map(([category, v]) => ({
+      category,
+      label: OS_SERVICE_META[category].label,
+      count: v.count,
+      totalValor: Number(v.total.toFixed(2)),
+      confiancaMedia: v.confCount > 0 ? Math.round(v.confSum / v.confCount) : undefined,
+      justificativaTop: v.just || undefined,
+    }))
+    .sort((a, b) => OS_SERVICE_META[a.category].order - OS_SERVICE_META[b.category].order);
+
+  const ceramicaWcInferida = map.has('ceramica_wc');
+  const temHidrWc = map.has('hidraulica_wc');
+  const omissaoCeramicaWc = !ceramicaWcInferida && (temHidrWc || unit.cabecalho.diagnosticoWc === 'ausente');
+
+  // Estimativa de cerâmica WC ausente usando SINAPI do próprio Selo
+  const ambWc = unit.ambientes?.find((a) => a.ehBanheiro);
+  const areaPisoWc = Math.max(2.2, ambWc?.areaM2 || 2.8);
+  const areaParedeWc = Math.max(
+    9.0,
+    ambWc ? 2 * (ambWc.largura + ambWc.comprimento) * 1.8 : 11.5
+  );
+  const unitPiso = sinapiDoSelo['87247']?.precoUnitario || 75.37;
+  const unitParede = sinapiDoSelo['87265']?.precoUnitario || 64.2;
+  const custoCeramicaWcEstimado = omissaoCeramicaWc
+    ? Number((areaPisoWc * unitPiso + areaParedeWc * unitParede).toFixed(2))
+    : 0;
+
+  return {
+    categorias,
+    calculoPdf,
+    calculoExcel,
+    divergenciasItens,
+    ceramicaWcInferida,
+    ceramicaWcConfiancaPct: bestWcConf,
+    ceramicaWcJustificativa: bestWcJust,
+    omissaoCeramicaWc,
+    custoCeramicaWcEstimado,
+    temAlgumErroCalculo: Boolean(calculoPdf?.temErro || calculoExcel?.temErro),
+  };
+}

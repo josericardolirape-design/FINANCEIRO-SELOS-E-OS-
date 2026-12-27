@@ -8,13 +8,30 @@ import type {
   WireFormulaParams,
 } from '../types';
 import { calcularFiosPorCroqui } from './wireEngine';
-import { criarAmbientesPadraoUh, WC_CHECKLIST_ITEMS } from './sinapiDictionary';
+import {
+  classificarStatusWcBinario,
+  criarAmbientesPadraoUh,
+  obterBancoSinapiPorSelo,
+  resolverSeloPorCpf,
+  WC_CHECKLIST_ITEMS,
+} from './sinapiDictionary';
+import {
+  cruzarCeramicaWc,
+  type WcCrossCheckResult,
+} from './wcCeramicEngine';
+import {
+  auditarServicosUnidade,
+  OS_SERVICE_META,
+  type OsServiceAuditSummary,
+} from './osAuditEngine';
 
 export type ReconciliationStatus =
   | 'bateu'
   | 'divergencia'
   | 'so_pdf'
   | 'so_excel';
+
+export type EstouroRiskLevel = 'estourado' | 'alto' | 'medio' | 'baixo';
 
 export interface ReconciliationRow {
   id: string;
@@ -23,6 +40,7 @@ export interface ReconciliationRow {
   uh: string;
   proprietario: string;
   cpf: string;
+  cpfLimpo: string;
   municipio: string;
   nucleo: string;
   status: ReconciliationStatus;
@@ -34,6 +52,9 @@ export interface ReconciliationRow {
   valorExcelOrcado: number;
   valorExcelMedido: number;
   diferencaPdfExcel: number; // PDF - Excel
+  // Valor já pago (executado)
+  valorPago: number;
+  saldoAPagar: number;
   // Análise WC e Fiações
   wcStatusLabel: string;
   valorWcNoLaudo: number;
@@ -41,18 +62,22 @@ export interface ReconciliationRow {
   fiosNoLaudo: number;
   custoFiosCalibrado: number;
   ajusteFiosLiquido: number; // max(0, custoCalibrado - fiosNoLaudo)
-  // Consolidado pós-análise vs Teto
+  // Consolidado pós-análise vs Teto (R$ 16.200,00 padrão)
   valorBase: number;
   valorEstimadoPosAnalise: number;
   tetoPrograma: number;
   saldoTeto: number; // tetoPrograma - valorEstimadoPosAnalise
   acimaDoTeto: boolean;
+  riscoEstouro: EstouroRiskLevel;
   variacaoOriginalPct: number;
   // Referências para navegação
   morarBemUnit?: MorarBemUnit;
   selosRecord?: SelosRecord;
   wcSurvey?: WcSurveyRecord;
   detalhesWc: string[];
+  ceramicaWc: WcCrossCheckResult;
+  // Auditoria de cálculos e categorias principais
+  audit: OsServiceAuditSummary;
 }
 
 export interface ReconciliationSummary {
@@ -62,14 +87,24 @@ export interface ReconciliationSummary {
   soPdfCount: number;
   soExcelCount: number;
   acimaTetoCount: number;
+  altoRiscoCount: number;
+  comErroCalculoCount: number;
+  omissaoCeramicaWcCount: number;
+  pagosCount: number;
   somaPdfOriginal: number;
   somaExcelOrcado: number;
   somaDiferencaPdfExcel: number;
   somaAcrescimoWc: number;
   somaAjusteFios: number;
   somaEstimadoPosAnalise: number;
+  somaValorPago: number;
+  somaSaldoAPagar: number;
   tetoTotalAplicavel: number;
   saldoGlobalTeto: number;
+  comCeramicaWcCount: number;
+  semCeramicaWcCount: number;
+  apenasOutrosWcCount: number;
+  divergenciaCeramicaCount: number;
 }
 
 function normText(s: string): string {
@@ -117,6 +152,14 @@ function extractCpfDigits(s: string): string {
   if (!m) return '';
   const d = m[0].replace(/\D/g, '');
   return d.length === 11 ? d : '';
+}
+
+function classificarRiscoEstouro(valorPos: number, teto: number): EstouroRiskLevel {
+  if (valorPos > teto + 0.01) return 'estourado';
+  const ratio = teto > 0 ? valorPos / teto : 0;
+  if (ratio >= 0.95) return 'alto';
+  if (ratio >= 0.85) return 'medio';
+  return 'baixo';
 }
 
 function calcularFiosNoLaudo(unit?: MorarBemUnit): number {
@@ -211,13 +254,9 @@ function estimarImpactoWc(
     );
     return {
       statusLabel:
-        survey.status === 'ausente'
-          ? 'WC Ausente (Vistoria)'
-          : survey.status === 'existente_sem_reforma'
-            ? 'WC Sem Reforma'
-            : survey.status === 'atendido_complemento'
-              ? 'WC c/ Complemento'
-              : 'WC c/ Reforma',
+        classificarStatusWcBinario(survey.status) === 'conforme'
+          ? 'WC Conforme'
+          : 'WC Ausente',
       valorWcNoLaudo,
       acrescimoWc,
       detalhes:
@@ -227,7 +266,6 @@ function estimarImpactoWc(
     };
   }
 
-  // Sem pesquisa WC cadastrada: estima com base no diagnóstico do PDF
   if (!unit) {
     return {
       statusLabel: 'Sem Vistoria WC',
@@ -238,25 +276,15 @@ function estimarImpactoWc(
   }
 
   const diag = unit.cabecalho.diagnosticoWc;
-  if (diag === 'concluido' || diag === 'existente_com_reforma') {
+  if (classificarStatusWcBinario(diag) === 'conforme') {
     return {
-      statusLabel: diag === 'concluido' ? 'WC Concluído' : 'WC Previsto no Laudo',
+      statusLabel: 'WC Conforme',
       valorWcNoLaudo,
       acrescimoWc: 0,
       detalhes: ['Serviços sanitários já contemplados no laudo original.'],
     };
   }
 
-  if (diag === 'atendido_complemento') {
-    return {
-      statusLabel: 'WC via Complemento',
-      valorWcNoLaudo,
-      acrescimoWc: Number(wcCompsJaAdicionados.toFixed(2)),
-      detalhes: [`Complemento sanitário calculado: R$ ${wcCompsJaAdicionados.toFixed(2)}.`],
-    };
-  }
-
-  // Ausente ou existente_sem_reforma: estima kit básico sanitário
   const kitBasico = [
     { cod: '86888', desc: 'Vaso sanitário c/ caixa acoplada', fb: 520.4 },
     { cod: '86889', desc: 'Lavatório louça branca c/ coluna', fb: 310.5 },
@@ -274,8 +302,7 @@ function estimarImpactoWc(
   );
 
   return {
-    statusLabel:
-      diag === 'ausente' ? 'WC Ausente (Estimado)' : 'WC Sem Reforma (Estimado)',
+    statusLabel: 'WC Ausente',
     valorWcNoLaudo,
     acrescimoWc,
     detalhes,
@@ -288,11 +315,19 @@ function findMatchingWcSurvey(
   surveys: WcSurveyRecord[]
 ): WcSurveyRecord | undefined {
   if (unit) {
+    if (unit.cabecalho.cpfLimpo) {
+      const byCpf = surveys.find(
+        (w) => String(w.cpf || '').replace(/\D/g, '') === unit.cabecalho.cpfLimpo
+      );
+      if (byCpf) return byCpf;
+    }
     const byId = surveys.find((w) => w.morarBemId === unit.id);
     if (byId) return byId;
     const uKey = `${normSeloKey(unit.cabecalho.selo)}-${normUhKey(unit.cabecalho.unidadeHabitacional)}`;
     const byKey = surveys.find(
-      (w) => normText(w.seloUh).replace(/\s/g, '').includes(uKey) || normText(w.beneficiario) === normText(unit.cabecalho.proprietario)
+      (w) =>
+        normText(w.seloUh).replace(/\s/g, '').includes(uKey) ||
+        normText(w.beneficiario) === normText(unit.cabecalho.proprietario)
     );
     if (byKey) return byKey;
   }
@@ -309,13 +344,13 @@ export function gerarCruzamentoCompleto(
   db: AppDatabase,
   tetoOverride?: number
 ): { rows: ReconciliationRow[]; summary: ReconciliationSummary } {
-  const teto = Number.isFinite(tetoOverride) && (tetoOverride as number) > 0
-    ? (tetoOverride as number)
-    : db.tetoPrograma || 16000;
+  const teto =
+    Number.isFinite(tetoOverride) && (tetoOverride as number) > 0
+      ? (tetoOverride as number)
+      : db.tetoPrograma || 16200;
 
   const matchedSelosIds = new Set<string>();
   const rows: ReconciliationRow[] = [];
-
   const wf: WireFormulaParams = db.wireFormula;
 
   const findExcelMatch = (
@@ -323,22 +358,23 @@ export function gerarCruzamentoCompleto(
   ): { rec: SelosRecord; method: string } | null => {
     const candidates = db.selosRecords.filter((r) => !matchedSelosIds.has(r.id));
 
-    // 1. Vínculo explícito
-    const byLink = candidates.find((r) => r.morarBemId === unit.id);
-    if (byLink) return { rec: byLink, method: 'Vínculo direto' };
-
-    // 2. CPF (quando existir no campo observações ou beneficiário)
+    // 1. CPF como chave mestra
     const cpfUnit = unit.cabecalho.cpfLimpo;
     if (cpfUnit && cpfUnit.length === 11) {
       const byCpf = candidates.find(
         (r) =>
+          (r.cpfLimpo && r.cpfLimpo === cpfUnit) ||
           extractCpfDigits(r.observacoes) === cpfUnit ||
           extractCpfDigits(r.beneficiario) === cpfUnit
       );
       if (byCpf) return { rec: byCpf, method: 'CPF' };
     }
 
-    // 3. Quadra/Selo + UH (normalizados: QA/A + U01/1)
+    // 2. Vínculo explícito
+    const byLink = candidates.find((r) => r.morarBemId === unit.id);
+    if (byLink) return { rec: byLink, method: 'Vínculo direto' };
+
+    // 3. Quadra/Selo + UH
     const uSelo = normSeloKey(unit.cabecalho.selo || unit.cabecalho.quadra);
     const uUh = normUhKey(unit.cabecalho.unidadeHabitacional);
     if (uSelo && uUh) {
@@ -354,7 +390,10 @@ export function gerarCruzamentoCompleto(
     if (uNome.length >= 6) {
       const byName = candidates.find((r) => {
         const rNome = normText(r.beneficiario);
-        return rNome.length >= 6 && (rNome === uNome || rNome.includes(uNome) || uNome.includes(rNome));
+        return (
+          rNome.length >= 6 &&
+          (rNome === uNome || rNome.includes(uNome) || uNome.includes(rNome))
+        );
       });
       if (byName) return { rec: byName, method: 'Nome do proprietário' };
     }
@@ -362,24 +401,41 @@ export function gerarCruzamentoCompleto(
     return null;
   };
 
-  // Passo 1: Percorre todos os PDFs (Morar Bem) e cruza com Excel (Selos)
+  // Passo 1: PDFs (Morar Bem) cruzados com Excel individual (osExcelSnapshot) e Excel Consolidado (Selos)
   for (const unit of db.morarBemUnits) {
     const match = findExcelMatch(unit);
     if (match) matchedSelosIds.add(match.rec.id);
 
     const excelRec = match?.rec;
+    const osXls = unit.osExcelSnapshot;
+    const hasExcel = Boolean(excelRec || osXls);
     const valorPdf = Number(unit.valorOriginal.toFixed(2));
-    const valorExcel = excelRec ? Number(excelRec.valorOrcado.toFixed(2)) : 0;
+    // Prioriza total real calculado do Excel OS individual se importado
+    const valorExcel = osXls
+      ? Number(osXls.totalCalculado.toFixed(2))
+      : excelRec
+        ? Number(excelRec.valorOrcado.toFixed(2))
+        : 0;
     const valorMedido = excelRec ? Number(excelRec.valorMedido.toFixed(2)) : 0;
-    const diff = excelRec ? Number((valorPdf - valorExcel).toFixed(2)) : 0;
+    const diff = hasExcel ? Number((valorPdf - valorExcel).toFixed(2)) : 0;
 
     let status: ReconciliationStatus = 'so_pdf';
-    if (excelRec) {
+    if (hasExcel) {
       status = Math.abs(diff) <= 0.5 ? 'bateu' : 'divergencia';
     }
 
     const wcSurvey = findMatchingWcSurvey(unit, excelRec, db.wcSurveys);
-    const wcEst = estimarImpactoWc(unit, wcSurvey, db.sinapiBanco);
+    const seloUnit =
+      unit.cabecalho.selo ||
+      resolverSeloPorCpf(db.morarBemUnits, unit.cabecalho.cpfLimpo) ||
+      unit.cabecalho.quadra;
+    const sinapiDoSelo = obterBancoSinapiPorSelo(
+      db.sinapiPorSelo,
+      db.sinapiBanco,
+      seloUnit
+    );
+    const wcEst = estimarImpactoWc(unit, wcSurvey, sinapiDoSelo);
+    const audit = auditarServicosUnidade(unit, sinapiDoSelo);
 
     const ambientes =
       unit.ambientes.length > 0 ? unit.ambientes : criarAmbientesPadraoUh();
@@ -389,36 +445,69 @@ export function gerarCruzamentoCompleto(
       Math.max(0, wireRes.custoCalibrado - fiosNoLaudo).toFixed(2)
     );
 
-    const valorBase = valorPdf;
+    const acrescimoWcTotal = Number(
+      Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado).toFixed(2)
+    );
+    const valorBase =
+      audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
+        ? audit.calculoPdf.somaRealItens
+        : valorPdf;
     const valorEstimadoPosAnalise = Number(
-      (valorBase + wcEst.acrescimoWc + ajusteFiosLiquido).toFixed(2)
+      (valorBase + acrescimoWcTotal + ajusteFiosLiquido).toFixed(2)
     );
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
     const variacaoPct =
       valorBase > 0
-        ? Number((((valorEstimadoPosAnalise - valorBase) / valorBase) * 100).toFixed(1))
+        ? Number(
+            (((valorEstimadoPosAnalise - valorBase) / valorBase) * 100).toFixed(1)
+          )
         : 0;
+
+    const valorPago = Number(
+      (
+        typeof unit.valorPago === 'number'
+          ? unit.valorPago
+          : typeof excelRec?.valorPago === 'number'
+            ? excelRec.valorPago
+            : 0
+      ).toFixed(2)
+    );
+    const saldoAPagar = Number(
+      Math.max(0, valorEstimadoPosAnalise - valorPago).toFixed(2)
+    );
+
+    const matchMethodLabel = osXls
+      ? match
+        ? `${match.method} + OS Excel`
+        : 'CPF / OS Excel'
+      : match?.method || 'Apenas no PDF';
 
     rows.push({
       id: `rec-pdf-${unit.id}`,
       chave: `${unit.cabecalho.selo}-${unit.cabecalho.unidadeHabitacional}`,
       selo: unit.cabecalho.selo || unit.cabecalho.quadra || '—',
       uh: unit.cabecalho.unidadeHabitacional || '—',
-      proprietario: unit.cabecalho.proprietario || excelRec?.beneficiario || '—',
+      proprietario:
+        unit.cabecalho.proprietario || excelRec?.beneficiario || '—',
       cpf: unit.cabecalho.cpf || '—',
+      cpfLimpo: unit.cabecalho.cpfLimpo || '',
       municipio: unit.cabecalho.cidade || excelRec?.municipio || '—',
       nucleo: unit.cabecalho.poligonal || excelRec?.nucleo || '—',
       status,
-      matchMethod: match?.method || 'Apenas no PDF',
+      matchMethod: matchMethodLabel,
       hasPdf: true,
-      hasExcel: Boolean(excelRec),
+      hasExcel,
       valorPdfOriginal: valorPdf,
       valorExcelOrcado: valorExcel,
       valorExcelMedido: valorMedido,
       diferencaPdfExcel: diff,
-      wcStatusLabel: wcEst.statusLabel,
+      valorPago,
+      saldoAPagar,
+      wcStatusLabel: audit.omissaoCeramicaWc
+        ? 'Cerâm. WC Omitida'
+        : wcEst.statusLabel,
       valorWcNoLaudo: wcEst.valorWcNoLaudo,
-      acrescimoWcEstimado: wcEst.acrescimoWc,
+      acrescimoWcEstimado: acrescimoWcTotal,
       fiosNoLaudo,
       custoFiosCalibrado: wireRes.custoCalibrado,
       ajusteFiosLiquido,
@@ -427,20 +516,40 @@ export function gerarCruzamentoCompleto(
       tetoPrograma: teto,
       saldoTeto,
       acimaDoTeto: valorEstimadoPosAnalise > teto + 0.01,
+      riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
       variacaoOriginalPct: variacaoPct,
       morarBemUnit: unit,
       selosRecord: excelRec,
       wcSurvey,
-      detalhesWc: wcEst.detalhes,
+      detalhesWc: audit.omissaoCeramicaWc
+        ? [
+            `Omissão crítica: Cerâmica no WC não identificada (est. R$ ${audit.custoCeramicaWcEstimado.toFixed(2)})`,
+            ...wcEst.detalhes,
+          ]
+        : wcEst.detalhes,
+      ceramicaWc: cruzarCeramicaWc(unit, wcSurvey),
+      audit,
     });
   }
 
-  // Passo 2: Inclui linhas do Excel (Selos) sem PDF correspondente
+  // Passo 2: Linhas do Excel (Selos) sem PDF correspondente
   for (const r of db.selosRecords) {
     if (matchedSelosIds.has(r.id)) continue;
     const k = extractSeloUhFromSelos(r);
     const wcSurvey = findMatchingWcSurvey(undefined, r, db.wcSurveys);
-    const wcEst = estimarImpactoWc(undefined, wcSurvey, db.sinapiBanco);
+    const cpfExcel =
+      r.cpfLimpo ||
+      extractCpfDigits(r.observacoes) ||
+      extractCpfDigits(r.beneficiario);
+    const seloExcel =
+      resolverSeloPorCpf(db.morarBemUnits, cpfExcel) || k.selo || r.quadra;
+    const sinapiDoSelo = obterBancoSinapiPorSelo(
+      db.sinapiPorSelo,
+      db.sinapiBanco,
+      seloExcel
+    );
+    const wcEst = estimarImpactoWc(undefined, wcSurvey, sinapiDoSelo);
+    const audit = auditarServicosUnidade(undefined, sinapiDoSelo);
 
     const valorBase = Number(r.valorOrcado.toFixed(2));
     const valorEstimadoPosAnalise = Number(
@@ -449,8 +558,14 @@ export function gerarCruzamentoCompleto(
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
     const variacaoPct =
       valorBase > 0
-        ? Number((((valorEstimadoPosAnalise - valorBase) / valorBase) * 100).toFixed(1))
+        ? Number(
+            (((valorEstimadoPosAnalise - valorBase) / valorBase) * 100).toFixed(1)
+          )
         : 0;
+    const valorPago = Number((r.valorPago || 0).toFixed(2));
+    const saldoAPagar = Number(
+      Math.max(0, valorEstimadoPosAnalise - valorPago).toFixed(2)
+    );
 
     rows.push({
       id: `rec-xls-${r.id}`,
@@ -458,7 +573,10 @@ export function gerarCruzamentoCompleto(
       selo: k.selo || r.quadra || '—',
       uh: k.uh || r.uh || '—',
       proprietario: r.beneficiario || 'Não identificado',
-      cpf: extractCpfDigits(r.observacoes) || '—',
+      cpf: cpfExcel
+        ? `${cpfExcel.slice(0, 3)}.${cpfExcel.slice(3, 6)}.${cpfExcel.slice(6, 9)}-${cpfExcel.slice(9)}`
+        : '—',
+      cpfLimpo: cpfExcel,
       municipio: r.municipio || '—',
       nucleo: r.nucleo || '—',
       status: 'so_excel',
@@ -469,6 +587,8 @@ export function gerarCruzamentoCompleto(
       valorExcelOrcado: valorBase,
       valorExcelMedido: Number(r.valorMedido.toFixed(2)),
       diferencaPdfExcel: Number((-valorBase).toFixed(2)),
+      valorPago,
+      saldoAPagar,
       wcStatusLabel: wcEst.statusLabel,
       valorWcNoLaudo: wcEst.valorWcNoLaudo,
       acrescimoWcEstimado: wcEst.acrescimoWc,
@@ -480,12 +600,22 @@ export function gerarCruzamentoCompleto(
       tetoPrograma: teto,
       saldoTeto,
       acimaDoTeto: valorEstimadoPosAnalise > teto + 0.01,
+      riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
       variacaoOriginalPct: variacaoPct,
       selosRecord: r,
       wcSurvey,
       detalhesWc: wcEst.detalhes,
+      ceramicaWc: cruzarCeramicaWc(undefined, wcSurvey),
+      audit,
     });
   }
+
+  const somaEstimadoPosAnalise = Number(
+    rows.reduce((a, r) => a + r.valorEstimadoPosAnalise, 0).toFixed(2)
+  );
+  const somaValorPago = Number(
+    rows.reduce((a, r) => a + r.valorPago, 0).toFixed(2)
+  );
 
   const summary: ReconciliationSummary = {
     totalLinhas: rows.length,
@@ -494,6 +624,12 @@ export function gerarCruzamentoCompleto(
     soPdfCount: rows.filter((r) => r.status === 'so_pdf').length,
     soExcelCount: rows.filter((r) => r.status === 'so_excel').length,
     acimaTetoCount: rows.filter((r) => r.acimaDoTeto).length,
+    altoRiscoCount: rows.filter(
+      (r) => r.riscoEstouro === 'alto' || r.riscoEstouro === 'estourado'
+    ).length,
+    comErroCalculoCount: rows.filter((r) => r.audit.temAlgumErroCalculo).length,
+    omissaoCeramicaWcCount: rows.filter((r) => r.audit.omissaoCeramicaWc).length,
+    pagosCount: rows.filter((r) => r.valorPago > 0).length,
     somaPdfOriginal: Number(
       rows.reduce((a, r) => a + r.valorPdfOriginal, 0).toFixed(2)
     ),
@@ -512,13 +648,19 @@ export function gerarCruzamentoCompleto(
     somaAjusteFios: Number(
       rows.reduce((a, r) => a + r.ajusteFiosLiquido, 0).toFixed(2)
     ),
-    somaEstimadoPosAnalise: Number(
-      rows.reduce((a, r) => a + r.valorEstimadoPosAnalise, 0).toFixed(2)
+    somaEstimadoPosAnalise,
+    somaValorPago,
+    somaSaldoAPagar: Number(
+      rows.reduce((a, r) => a + r.saldoAPagar, 0).toFixed(2)
     ),
     tetoTotalAplicavel: Number((rows.length * teto).toFixed(2)),
-    saldoGlobalTeto: Number(
-      (rows.length * teto - rows.reduce((a, r) => a + r.valorEstimadoPosAnalise, 0)).toFixed(2)
-    ),
+    saldoGlobalTeto: Number((rows.length * teto - somaEstimadoPosAnalise).toFixed(2)),
+    comCeramicaWcCount: rows.filter((r) => r.ceramicaWc.ceramicaWcFinal).length,
+    semCeramicaWcCount: rows.filter((r) => !r.ceramicaWc.ceramicaWcFinal).length,
+    apenasOutrosWcCount: rows.filter((r) => r.ceramicaWc.apenasOutrosServicos)
+      .length,
+    divergenciaCeramicaCount: rows.filter((r) => r.ceramicaWc.divergenciaCeramica)
+      .length,
   };
 
   return { rows, summary };
@@ -532,16 +674,20 @@ export function exportarCruzamentoExcel(
   const wb = XLSX.utils.book_new();
 
   const resumoAoa = [
-    ['CRUZAMENTO PDF (MORAR BEM) × EXCEL (SELOS) E ANÁLISE DE TETO (WC + FIAÇÕES)'],
-    [`Emitido em: ${new Date().toLocaleString('pt-BR')} · Teto unitário do programa: R$ ${tetoPrograma.toFixed(2)}`],
+    ['ANÁLISE SERVIÇOS OS E ADEQUAÇÃO FINANCEIRA (PDF × EXCEL · TETO R$ 16.200,00)'],
+    [`Emitido em: ${new Date().toLocaleString('pt-BR')} · Teto unitário: R$ ${tetoPrograma.toFixed(2)}`],
     [],
     ['INDICADOR', 'QUANTIDADE / VALOR'],
-    ['Total de Unidades Cruzadas', summary.totalLinhas],
+    ['Total de Unidades / CPFs', summary.totalLinhas],
     ['Bateram (PDF ≈ Excel)', summary.bateuCount],
     ['Com Divergência (PDF ≠ Excel)', summary.divergenciaCount],
-    ['Apenas no PDF', summary.soPdfCount],
-    ['Apenas no Excel', summary.soExcelCount],
+    ['Com Erro de Cálculo Interno (Qtd × Unit)', summary.comErroCalculoCount],
+    ['Omissão Crítica de Cerâmica no WC', summary.omissaoCeramicaWcCount],
     ['Acima do Teto Pós-Análise', summary.acimaTetoCount],
+    ['Alto Risco / Estourado (>= 95% teto)', summary.altoRiscoCount],
+    ['Selos com Valor Pago registrado', summary.pagosCount],
+    ['Total Pago (R$)', summary.somaValorPago],
+    ['Saldo a Pagar Estimado (R$)', summary.somaSaldoAPagar],
     ['Soma Original PDF (R$)', summary.somaPdfOriginal],
     ['Soma Orçado Excel (R$)', summary.somaExcelOrcado],
     ['Diferença Pares PDF - Excel (R$)', summary.somaDiferencaPdfExcel],
@@ -551,36 +697,43 @@ export function exportarCruzamentoExcel(
     ['Teto Global Aplicável (R$)', summary.tetoTotalAplicavel],
     ['Saldo Global do Teto (R$)', summary.saldoGlobalTeto],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumoAoa), 'Resumo_Cruzamento');
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet(resumoAoa),
+    'Resumo_Auditoria'
+  );
 
   const detAoa = [
     [
+      'CPF',
       'SELO',
       'UH',
       'PROPRIETÁRIO / BENEFICIÁRIO',
-      'CPF',
       'MUNICÍPIO',
       'NÚCLEO',
       'VÍNCULO',
       'STATUS CRUZAMENTO',
+      'ERRO CÁLCULO INTERNO',
       'PDF ORIGINAL (R$)',
       'EXCEL ORÇADO (R$)',
       'DIF. PDF - EXCEL (R$)',
-      'SITUAÇÃO WC',
+      'VALOR PAGO (R$)',
+      'SALDO A PAGAR (R$)',
+      'CERÂMICA WC (INFERIDA)',
+      'CONFIANÇA LOCAL (%)',
+      'OMISSÃO CERÂMICA WC',
       'ACRÉSC. WC (R$)',
-      'FIOS NO LAUDO (R$)',
-      'FIOS CALIBRADO (R$)',
       'AJUSTE FIOS (R$)',
       'TOTAL PÓS-ANÁLISE (R$)',
       'TETO PROGRAMA (R$)',
       'SALDO DO TETO (R$)',
-      'SITUAÇÃO TETO',
+      'RISCO DE ESTOURO',
     ],
     ...rows.map((r) => [
+      r.cpf,
       r.selo,
       r.uh,
       r.proprietario,
-      r.cpf,
       r.municipio,
       r.nucleo,
       r.matchMethod,
@@ -591,21 +744,55 @@ export function exportarCruzamentoExcel(
           : r.status === 'so_pdf'
             ? 'SÓ PDF'
             : 'SÓ EXCEL',
+      r.audit.temAlgumErroCalculo ? 'SIM' : 'NÃO',
       r.valorPdfOriginal,
       r.valorExcelOrcado,
       r.diferencaPdfExcel,
-      r.wcStatusLabel,
+      r.valorPago,
+      r.saldoAPagar,
+      r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida ? 'SIM' : 'NÃO',
+      r.audit.ceramicaWcConfiancaPct || 0,
+      r.audit.omissaoCeramicaWc ? 'OMITIDA' : 'OK',
       r.acrescimoWcEstimado,
-      r.fiosNoLaudo,
-      r.custoFiosCalibrado,
       r.ajusteFiosLiquido,
       r.valorEstimadoPosAnalise,
       r.tetoPrograma,
       r.saldoTeto,
-      r.acimaDoTeto ? 'ACIMA DO TETO' : 'DENTRO DO TETO',
+      r.riscoEstouro.toUpperCase(),
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detAoa), 'Cruzamento_Detalhado');
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet(detAoa),
+    'Auditoria_OS'
+  );
+
+  // Aba de compilação por categoria de serviço principal
+  const catOrder = Object.keys(OS_SERVICE_META) as Array<keyof typeof OS_SERVICE_META>;
+  const servHeader = [
+    'CPF',
+    'SELO',
+    'UH',
+    'BENEFICIÁRIO',
+    ...catOrder.map((k) => `${OS_SERVICE_META[k].label} (R$)`),
+  ];
+  const servRows = rows
+    .filter((r) => r.audit.categorias.length > 0)
+    .map((r) => {
+      const m = new Map(r.audit.categorias.map((c) => [c.category, c.totalValor]));
+      return [
+        r.cpf,
+        r.selo,
+        r.uh,
+        r.proprietario,
+        ...catOrder.map((k) => m.get(k) || 0),
+      ];
+    });
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet([servHeader, ...servRows]),
+    'Servicos_Principais'
+  );
 
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([out], {
@@ -614,7 +801,7 @@ export function exportarCruzamentoExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Cruzamento_PDF_Excel_Teto_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  a.download = `Analise_Servicos_OS_Adequacao_${new Date().toISOString().slice(0, 10)}.xlsx`;
   document.body.appendChild(a);
   a.click();
   a.remove();

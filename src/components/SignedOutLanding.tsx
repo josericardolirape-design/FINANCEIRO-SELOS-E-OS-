@@ -29,7 +29,7 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
           <span className="font-display text-lg font-bold tracking-tight text-blue-950 whitespace-nowrap shrink-0">
-            Selos Integrado
+            Análise Serviços OS
           </span>
           <div className="flex items-center gap-3 shrink-0">
             <PWAInstallButton compact />
@@ -41,16 +41,16 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
         <div className="grid items-stretch gap-10 lg:grid-cols-12">
           <div className="flex flex-col justify-center lg:col-span-7">
             <p className="text-xs font-medium text-blue-900">
-              Projeto Valores Selos · Morar Bem PE · Engenharia de Campo
+              Auditoria PDF × Excel por CPF · Teto R$ 16.200,00 · Controle de Pagamentos
             </p>
             <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl lg:text-5xl">
-              Gestão financeira, laudos e cálculo calibrado de fios em uma só plataforma
+              Análise Serviços OS e Adequação Financeira
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600">
-              Unifica o processamento de planilhas Selos (Resumo, Municípios e Valores
-              Detalhados), o Otimizador Morar Bem PE (teto de R$ 16.000,00, SINAPI e
-              croqui), o cálculo calibrável de fios elétricos, a pesquisa de WC e
-              relatórios comparativos em tempo real.
+              Audita OS em PDF e Excel por CPF, detecta erros de cálculo (Qtd × Unitário),
+              compila os serviços principais (fachada, elétrica, coberta, reboco, cerâmica
+              WC/casa e forro), estima o local de aplicação da cerâmica com até 90% de
+              confiança e acompanha o valor já pago frente ao teto de R$ 16.200,00.
             </p>
 
             <div className="mt-8 grid gap-x-8 gap-y-5 border-t border-slate-200 pt-7 sm:grid-cols-2">
@@ -111,22 +111,22 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                 <HardDrive className="h-5 w-5" />
               </div>
               <h2 className="mt-4 text-xl font-bold text-slate-950">
-                Conectar ao Google Drive
+                Conectar ao Firebase Firestore
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Ao entrar com sua conta Google, o aplicativo salva e sincroniza
-                automaticamente na pasta{' '}
+                Ao entrar com sua conta Google, o aplicativo salva e sincroniza seus
+                laudos PDF extraídos, pesquisas de WC, medições de fios e lotes no{' '}
                 <strong className="font-semibold text-slate-900">
-                  Selos Integrado
+                  Firebase Firestore
                 </strong>{' '}
-                do seu Google Drive as cópias de segurança do banco offline,
-                planilhas consolidadas, relatórios em PDF e croquis.
+                — sem usar espaço do seu Google Drive e com cache offline no
+                navegador para PC e celular.
               </p>
 
               <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                Permissão restrita: o aplicativo acessa apenas os arquivos criados
-                pela própria plataforma. Nenhum dado do Drive é modificado sem sua
-                confirmação.
+                Armazenamento enxuto: apenas os dados estruturados são gravados (1
+                documento por UH/laudo, sem PDF bruto nem imagens pesadas). Suporta
+                mais de 1.000 laudos com folga no plano gratuito (1 GB).
               </p>
 
               {notice && (

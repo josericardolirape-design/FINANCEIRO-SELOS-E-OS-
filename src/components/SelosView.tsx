@@ -8,7 +8,6 @@ import {
   Trash2,
   Edit3,
   X,
-  CloudUpload,
   FolderUp,
 } from 'lucide-react';
 import type { SelosRecord, SelosStatusCategory } from '../types';
@@ -16,7 +15,6 @@ import { formatCurrencyBRL, uid } from '../lib/db';
 import {
   classificarStatusSelos,
   exportarSelosExcel,
-  gerarPdfSelosPorNucleo,
   baixarPdfSelosNucleo,
   importarPlanilhaSelos,
 } from '../lib/selosEngine';
@@ -30,12 +28,6 @@ import {
 interface SelosViewProps {
   records: SelosRecord[];
   onChange: (next: SelosRecord[]) => void;
-  onUploadBlobToDrive?: (
-    name: string,
-    blob: Blob,
-    mimeType: string
-  ) => Promise<void>;
-  isDriveConnected: boolean;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
@@ -81,8 +73,6 @@ function statusCellStyle(cat: SelosStatusCategory): React.CSSProperties {
 export const SelosView: React.FC<SelosViewProps> = ({
   records,
   onChange,
-  onUploadBlobToDrive,
-  isDriveConnected,
   onToast,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -186,7 +176,10 @@ export const SelosView: React.FC<SelosViewProps> = ({
       }
 
       if (collected.length === 0) {
-        onToast('Nenhum registro válido encontrado nos arquivos selecionados.', 'err');
+        onToast(
+          'Nenhum registro Selos encontrado. Planilhas individuais de laudo/SINAPI (com preços unitários e sem Valor Orçado/Medido) devem ser enviadas na aba Fios Elétricos ou Morar Bem PE.',
+          'err'
+        );
       } else if (records.length > 0) {
         const summaryLabel =
           okFiles === 1
@@ -224,37 +217,22 @@ export const SelosView: React.FC<SelosViewProps> = ({
     await processExcelBatch(files);
   };
 
-  const handleExportExcel = async (alsoDrive = false) => {
+  const handleExportExcel = () => {
     if (records.length === 0) {
       onToast('Importe ou cadastre registros antes de exportar.', 'info');
       return;
     }
-    const blob = exportarSelosExcel(records);
+    exportarSelosExcel(records);
     onToast('Planilha consolidada Projeto_Valores_Selos gerada com sucesso.', 'ok');
-    if (alsoDrive && onUploadBlobToDrive) {
-      const dt = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
-      await onUploadBlobToDrive(
-        `Projeto_Valores_Selos_Consolidado_${dt}.xlsx`,
-        blob,
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-    }
   };
 
-  const handleExportPdfNucleo = async (alsoDrive = false) => {
+  const handleExportPdfNucleo = () => {
     const targetNucleo = selectedNucleoPdf || nucleos[0];
     if (!targetNucleo) {
       onToast('Selecione um núcleo para gerar o PDF.', 'info');
       return;
     }
     const subset = records.filter((r) => r.nucleo.trim() === targetNucleo);
-    if (alsoDrive && onUploadBlobToDrive) {
-      const doc = gerarPdfSelosPorNucleo(targetNucleo, subset);
-      const blob = doc.output('blob');
-      const safeName = targetNucleo.replace(/[^\w-]/g, '_');
-      await onUploadBlobToDrive(`${safeName}.pdf`, blob, 'application/pdf');
-      return;
-    }
     baixarPdfSelosNucleo(targetNucleo, subset);
     onToast(`Relatório PDF do núcleo "${targetNucleo}" baixado.`, 'ok');
   };
@@ -384,23 +362,12 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => handleExportExcel(false)}
+            onClick={handleExportExcel}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
             <span>Exportar XLSX</span>
           </button>
-          {isDriveConnected && (
-            <button
-              type="button"
-              onClick={() => handleExportExcel(true)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
-              title="Enviar planilha consolidada para o Google Drive"
-            >
-              <CloudUpload className="h-4 w-4 text-blue-900" />
-              <span>Enviar Drive</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -532,22 +499,12 @@ export const SelosView: React.FC<SelosViewProps> = ({
             </select>
             <button
               type="button"
-              onClick={() => handleExportPdfNucleo(false)}
+              onClick={handleExportPdfNucleo}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Baixar PDF</span>
             </button>
-            {isDriveConnected && (
-              <button
-                type="button"
-                onClick={() => handleExportPdfNucleo(true)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <CloudUpload className="h-3.5 w-3.5 text-blue-900" />
-                <span>PDF p/ Drive</span>
-              </button>
-            )}
           </div>
         </div>
       )}

@@ -14,6 +14,8 @@ import type {
 import {
   TETO_ORCAMENTO_MORAR_BEM,
   criarAmbientesPadraoUh,
+  normalizarChaveSelo,
+  obterBancoSinapiPorSelo,
 } from './sinapiDictionary';
 import { uid } from './db';
 
@@ -56,6 +58,7 @@ export interface ParsedLaudoFilename {
   selo: string; // ex: "A" (de QA)
   quadra: string; // ex: "A" (de QA)
   unidadeHabitacional: string; // ex: "1" (de U01)
+  seloUh: string; // ex: "A01" (de QA + U01)
   tipoLaudo: string; // ex: "LE"
   cpfLimpo: string; // ex: "07944015464"
   cpfFormatado: string; // ex: "079.440.154-64"
@@ -64,11 +67,73 @@ export interface ParsedLaudoFilename {
 }
 
 /**
+ * Formata o código exibido de Selo / UH no padrão A01, B02, A12...
+ * Ex.: ("QA", "U01") -> "A01", ("A", "1") -> "A01", ou a partir de nomeArquivoPdf.
+ */
+export function formatarSeloUhCodigo(
+  seloRaw: string,
+  uhRaw?: string,
+  nomeArquivoPdf?: string
+): string {
+  if (nomeArquivoPdf) {
+    const parsed = parseNomeArquivoLaudo(nomeArquivoPdf);
+    if (parsed.matchedPattern && parsed.seloUh) {
+      return parsed.seloUh;
+    }
+  }
+
+  const seloLimpo = String(seloRaw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^(?:QUADRA|QD|SELO)\s*/i, '')
+    .trim();
+
+  // Caso já venha no formato "QA - UH 01", "QD A - UH 1" ou "QA_U01"
+  const comboMatch = seloLimpo.match(
+    /^Q?([A-Z0-9]+?)\s*(?:[-_/]|\s+UH\s+)\s*U?0*(\d+)$/i
+  );
+  if (comboMatch && !uhRaw) {
+    const letra = comboMatch[1].replace(/^Q(?=[A-Z])/i, '') || comboMatch[1];
+    const num = String(Number.parseInt(comboMatch[2], 10)).padStart(2, '0');
+    return `${letra}${num}`;
+  }
+
+  // Se seloRaw já for "A01" ou "B12" e não houver uhRaw separada
+  const compactMatch = seloLimpo.match(/^Q?([A-Z]+)(\d{1,3})$/i);
+  if (compactMatch && (!uhRaw || uhRaw === '—' || uhRaw === '-')) {
+    const num = String(Number.parseInt(compactMatch[2], 10)).padStart(2, '0');
+    return `${compactMatch[1].toUpperCase()}${num}`;
+  }
+
+  const letraSelo =
+    seloLimpo
+      .replace(/[^A-Z0-9]/g, '')
+      .replace(/^Q(?=[A-Z0-9])/i, '') || seloLimpo;
+
+  const uhDigits = String(uhRaw || '').replace(/\D/g, '');
+  if (letraSelo && uhDigits) {
+    const numPad = String(Number.parseInt(uhDigits, 10)).padStart(2, '0');
+    return `${letraSelo}${numPad}`;
+  }
+
+  const uhTexto = String(uhRaw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^U(?:H)?/i, '');
+  if (letraSelo && uhTexto && uhTexto !== '—' && uhTexto !== '-') {
+    return `${letraSelo}${uhTexto}`;
+  }
+
+  return letraSelo || String(seloRaw || '').trim() || '—';
+}
+
+/**
  * Interpreta nomes padronizados de laudo no formato:
  * QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira(.pdf)
  * Aceita "_" (underscore) ou "-" (hífen) como separador.
  * - selo: letra após o prefixo Q antes do 1º separador ("QA" -> "A")
  * - unidadeHabitacional: número entre o 1º e o 2º separador sem zeros à esquerda ("U01" -> "1")
+ * - seloUh: código combinado ("A01")
  * - cpf: 11 dígitos após o 3º separador
  * - proprietario: nome após o CPF, sem separadores "_" ou "-"
  */
@@ -86,11 +151,14 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
     const cpfDigits = parts[3].replace(/\D/g, '');
 
     if (cpfDigits.length === 11) {
-      const selo = p0.replace(/^Q/i, '').trim() || p0.charAt(0);
+      const selo = p0.replace(/^Q(?=[A-Z0-9])/i, '').trim() || p0.charAt(0);
       const uhDigits = p1.replace(/\D/g, '');
       const unidadeHabitacional = uhDigits
         ? String(Number.parseInt(uhDigits, 10))
         : p1;
+      const seloUh = uhDigits
+        ? `${selo}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
+        : `${selo}${p1}`;
       const proprietario = parts
         .slice(4)
         .join(' ')
@@ -102,6 +170,7 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
         selo,
         quadra: selo,
         unidadeHabitacional,
+        seloUh,
         tipoLaudo: p2,
         cpfLimpo: cpfDigits,
         cpfFormatado: formatarCpf(cpfDigits),
@@ -115,6 +184,7 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
     selo: '',
     quadra: '',
     unidadeHabitacional: '',
+    seloUh: '',
     tipoLaudo: '',
     cpfLimpo: '',
     cpfFormatado: '',
@@ -379,66 +449,973 @@ export function gerarComplementosDentroDoTeto(
   return complementos;
 }
 
-export async function extrairTextoPdf(file: File): Promise<string> {
+interface PdfLine {
+  y: number;
+  text: string;
+  items: Array<{ x: number; str: string }>;
+}
+
+interface PdfPageData {
+  pageNum: number;
+  lines: PdfLine[];
+  text: string;
+}
+
+const REGEX_CODIGO_SERVICO =
+  /\b(COMP\.\d+|C\d{4,5}|\d{2}\.\d{2}\.\d{2}[A-Z]?|\d{5,6})\b/i;
+
+const REGEX_QTD_UNID =
+  /(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})\s*(M²|M2|M³|M3|UN|UND|CJ|KG|VB|PT|PC|PÇ|MÊS|MES|M|L|H)(?=$|\s|[,;.)])/i;
+
+const REGEX_LOGRADOURO =
+  /^(?:RUA|TRAVESSA|TRV|TV\.?|AV\.?|AVENIDA|ALAMEDA|ESTRADA|BECO|LARGO|RODOVIA|VILA|CONJUNTO|LOT\.?|LOTEAMENTO)\b/i;
+
+function pareceLogradouro(valor: string): boolean {
+  const v = valor.trim().toUpperCase();
+  if (!v || v.length < 3) return true;
+  if (REGEX_LOGRADOURO.test(v)) return true;
+  if (/^\d+$/.test(v)) return true;
+  return false;
+}
+
+function normalizarUnidadeMedida(raw: string): string {
+  const u = raw.trim().toUpperCase();
+  if (u === 'M2') return 'M²';
+  if (u === 'M3') return 'M³';
+  if (u === 'UND') return 'UN';
+  return u;
+}
+
+function limparDescricaoServico(raw: string, cod: string): string {
+  let d = raw
+    .replace(/\s+/g, ' ')
+    .replace(/[-–]\s*C[ÓO]DIGO\s*:\s*[A-Z0-9.]+/gi, '')
+    .replace(/C[ÓO]DIGO\s*:\s*[A-Z0-9.]+/gi, '')
+    .trim();
+  if (cod && cod !== '-') {
+    const escaped = cod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    d = d.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '').trim();
+  }
+  return d
+    .replace(/^[-–:.,;\s]+/, '')
+    .replace(/[-–:.,;\s]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Encontra dimensões L × C cuja multiplicação é igual (ou o mais próximo possível)
+ * à área real extraída do laudo, mantendo proporção realista de cômodo.
+ */
+function calcularDimensoesParaArea(
+  areaM2: number,
+  ehBanheiro: boolean,
+  perimetroLiquido?: number
+): { largura: number; comprimento: number } {
+  const target = Number(areaM2.toFixed(2));
+  if (target <= 0) {
+    return ehBanheiro
+      ? { largura: 1.4, comprimento: 2.0 }
+      : { largura: 2.5, comprimento: 3.0 };
+  }
+
+  // Se temos o perímetro real estimado (ex.: via impermeabilização/reboco),
+  // inclui uma leve preferência por proporção próxima do perímetro real.
+  const perimRef =
+    perimetroLiquido && perimetroLiquido > 2.5
+      ? perimetroLiquido + 0.7 // soma vão médio da porta (~0,70m)
+      : 0;
+
+  const minL = ehBanheiro ? 0.85 : 1.2;
+  const idealRatio = ehBanheiro ? 1.65 : 1.35;
+  const maxL = Math.max(minL, Math.sqrt(target));
+
+  let bestL = Number(Math.sqrt(target / idealRatio).toFixed(2));
+  let bestC = Number((target / bestL).toFixed(2));
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (let lInt = Math.round(minL * 100); lInt <= Math.round(maxL * 100); lInt++) {
+    const l = lInt / 100;
+    const c = Number((target / l).toFixed(2));
+    if (c < l) continue;
+    const errArea = Math.abs(l * c - target);
+    const ratio = c / l;
+    let score = errArea * 2000 + Math.abs(ratio - idealRatio) * 1.2;
+    if (perimRef > 0) {
+      const p = 2 * (l + c);
+      score += Math.abs(p - perimRef) * 0.4;
+    }
+    if (lInt % 5 === 0) score -= 0.05;
+    if (score < bestScore) {
+      bestScore = score;
+      bestL = l;
+      bestC = c;
+    }
+  }
+
+  return {
+    largura: Number(bestL.toFixed(2)),
+    comprimento: Number(bestC.toFixed(2)),
+  };
+}
+
+async function extrairPaginasPdf(file: File): Promise<PdfPageData[]> {
   const arrayBuffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  let fullText = '';
+  const pages: PdfPageData[] = [];
+
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const lines = new Map<number, string[]>();
+    const rowMap = new Map<number, Array<{ x: number; str: string }>>();
+
     for (const item of content.items) {
       if ('str' in item && item.str.trim()) {
         const y = Math.round(item.transform[5] / 4) * 4;
-        if (!lines.has(y)) lines.set(y, []);
-        lines.get(y)!.push(item.str);
+        if (!rowMap.has(y)) rowMap.set(y, []);
+        rowMap.get(y)!.push({
+          x: Math.round(item.transform[4]),
+          str: item.str.trim(),
+        });
       }
     }
-    const sortedY = Array.from(lines.keys()).sort((a, b) => b - a);
-    for (const y of sortedY) {
-      fullText += lines.get(y)!.join(' ') + '\n';
+
+    const sortedY = Array.from(rowMap.keys()).sort((a, b) => b - a);
+    const lines: PdfLine[] = sortedY.map((y) => {
+      const items = rowMap.get(y)!.sort((a, b) => a.x - b.x);
+      return {
+        y,
+        items,
+        text: items.map((i) => i.str).join(' '),
+      };
+    });
+
+    pages.push({
+      pageNum: p,
+      lines,
+      text: lines.map((l) => l.text).join('\n'),
+    });
+  }
+
+  return pages;
+}
+
+export async function extrairTextoPdf(file: File): Promise<string> {
+  const pages = await extrairPaginasPdf(file);
+  return pages.map((p) => p.text).join('\n');
+}
+
+interface HeaderExtraido {
+  poligonal: string;
+  setor: string;
+  quadra: string;
+  unidadeHabitacional: string;
+  proprietario: string;
+  cpf: string;
+  rg: string;
+  telefone: string;
+  endereco: string;
+  cep: string;
+  bairro: string;
+  cidade: string;
+}
+
+function extrairHeaderPagina1(page: PdfPageData | undefined): HeaderExtraido {
+  const out: HeaderExtraido = {
+    poligonal: '',
+    setor: '',
+    quadra: '',
+    unidadeHabitacional: '',
+    proprietario: '',
+    cpf: '',
+    rg: '',
+    telefone: '',
+    endereco: '',
+    cep: '',
+    bairro: '',
+    cidade: '',
+  };
+  if (!page) return out;
+
+  const fullText = page.text.replace(/\s+/g, ' ');
+
+  // 1) Declaração de Autorização de Serviços (sem ambiguidade entre colunas!)
+  const declNomeCpf = fullText.match(
+    /\bEU,\s*([^,]+?),\s*PORTADOR\s+DO\s+DOCUMENTO\s+CPF\s*([\d.\-\s]{11,16})/i
+  );
+  if (declNomeCpf) {
+    out.proprietario = declNomeCpf[1].trim();
+    out.cpf = declNomeCpf[2].replace(/\D/g, '');
+  }
+
+  const declEnd = fullText.match(
+    /LOCALIZADO\s+NA\s*\(?[ÀA]\)?\s*(.+?),\s*BAIRRO\s+(.+?),\s*MUNIC[ÍI]PIO\s+DE\s+(.+?),\s*CEP\s*([\d.\-]{8,10})/i
+  );
+  if (declEnd) {
+    out.endereco = declEnd[1].trim();
+    out.bairro = declEnd[2].trim();
+    out.cidade = declEnd[3].trim();
+    out.cep = declEnd[4].trim();
+  }
+
+  // 2) Tabela do cabeçalho por coordenadas X (cabeçalho imediatamente acima da linha de valores)
+  const findColValue = (
+    headerLineIdx: number,
+    headers: Array<{ key: keyof HeaderExtraido; match: RegExp }>
+  ) => {
+    const hLine = page.lines[headerLineIdx];
+    // localizar primeira linha abaixo que não seja parte do próprio cabeçalho quebrado
+    let valLineIdx = headerLineIdx + 1;
+    while (valLineIdx < page.lines.length) {
+      const candidate = page.lines[valLineIdx].text.toUpperCase();
+      if (candidate === 'HABITACIONAL' || candidate === 'UNIDADE') {
+        valLineIdx += 1;
+        continue;
+      }
+      if (page.lines[valLineIdx].y < hLine.y - 36) return;
+      break;
+    }
+    const vLine = page.lines[valLineIdx];
+    if (!vLine) return;
+
+    const cols: Array<{ key: keyof HeaderExtraido; xCenter: number }> = [];
+    for (const h of headers) {
+      const item = hLine.items.find((it) => h.match.test(it.str));
+      if (item) {
+        cols.push({ key: h.key, xCenter: item.x });
+      }
+    }
+    if (cols.length === 0) return;
+    cols.sort((a, b) => a.xCenter - b.xCenter);
+
+    // Agrupar tokens da linha de valor pela coluna mais próxima à esquerda / centro
+    const buckets = new Map<keyof HeaderExtraido, string[]>();
+    cols.forEach((c) => buckets.set(c.key, []));
+
+    for (const tok of vLine.items) {
+      let bestKey = cols[0].key;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < cols.length; i++) {
+        const leftBound = i === 0 ? -999 : (cols[i - 1].xCenter + cols[i].xCenter) / 2 - 20;
+        const rightBound =
+          i === cols.length - 1 ? 9999 : (cols[i].xCenter + cols[i + 1].xCenter) / 2 - 20;
+        if (tok.x >= leftBound && tok.x < rightBound) {
+          bestKey = cols[i].key;
+          bestDist = 0;
+          break;
+        }
+        const dist = Math.abs(tok.x - cols[i].xCenter);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestKey = cols[i].key;
+        }
+      }
+      buckets.get(bestKey)?.push(tok.str);
+    }
+
+    for (const [k, arr] of buckets.entries()) {
+      const val = arr.join(' ').trim();
+      if (!val || val === '—' || val === '--' || val === '-') continue;
+      if (!out[k]) {
+        out[k] = val;
+      }
+    }
+  };
+
+  for (let i = 0; i < page.lines.length; i++) {
+    const up = page.lines[i].text.toUpperCase();
+    if (up.includes('POLIGONAL') && up.includes('QUADRA')) {
+      findColValue(i, [
+        { key: 'poligonal', match: /POLIGONAL/i },
+        { key: 'setor', match: /SETOR/i },
+        { key: 'quadra', match: /QUADRA/i },
+        { key: 'unidadeHabitacional', match: /HABITACIONAL|UNIDADE/i },
+      ]);
+    } else if (up.includes('PROPRIET') && up.includes('CPF')) {
+      findColValue(i, [
+        { key: 'proprietario', match: /PROPRIET/i },
+        { key: 'cpf', match: /^CPF$/i },
+        { key: 'rg', match: /^RG$/i },
+        { key: 'telefone', match: /TELEFONE|TEL/i },
+      ]);
+    } else if (up.includes('ENDERE') && up.includes('MUNIC')) {
+      findColValue(i, [
+        { key: 'endereco', match: /ENDERE/i },
+        { key: 'cep', match: /^CEP$/i },
+        { key: 'bairro', match: /BAIRRO/i },
+        { key: 'cidade', match: /MUNIC/i },
+      ]);
     }
   }
-  return fullText;
+
+  // Fallback regex simples apenas se ainda estiver vazio
+  if (!out.cpf) {
+    const m =
+      fullText.match(/CPF[:\s]*([\d.\-]{11,14})/i) ||
+      fullText.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/);
+    if (m) out.cpf = m[1].replace(/\D/g, '');
+  }
+  if (!out.poligonal) {
+    const m = fullText.match(/POLIGONAL[:\s]+([A-Za-zÀ-ú0-9 /\-—]{3,50})/i);
+    if (m) out.poligonal = m[1].trim();
+  }
+  // Garantir que cidade nunca seja logradouro
+  if (pareceLogradouro(out.cidade)) {
+    out.cidade = '';
+  }
+
+  return out;
+}
+
+function extrairItensDoQuadroResumido(
+  pages: PdfPageData[],
+  startIdx: number,
+  sinapiDoSelo: Record<string, SinapiPriceEntry>
+): ServiceItem[] {
+  const itens: ServiceItem[] = [];
+  const headerKeywords = /^(?:QUADRO RESUMIDO|TIPO\s+DESCRI|CÓD\.?\s*SINAPI|SINAPI\s+UNITÁRIO|QUANTIDADE DE SERVIÇOS|PÁGINA\s+\d+)/i;
+
+  for (let p = startIdx; p < pages.length; p++) {
+    const page = pages[p];
+    if (
+      /QUADRO RESUMIDO DE SERVIÇOS EXTRAS|QUADRO RESUMIDO DE SERVIÇOS ADITIVOS/i.test(
+        page.text
+      )
+    ) {
+      break;
+    }
+
+    // Encontrar todas as linhas-âncora de serviço nesta página
+    const anchors: Array<{
+      lineIdx: number;
+      y: number;
+      codigo: string;
+      quantidade: number;
+      unidade: string;
+      valorUnitario: number;
+      valorTotal: number;
+      categoria: string;
+    }> = [];
+
+    for (let i = 0; i < page.lines.length; i++) {
+      const line = page.lines[i];
+      if (headerKeywords.test(line.text.trim())) continue;
+      if (/QUANTIDADE DE SERVI[ÇC]OS/i.test(line.text)) continue;
+
+      // Procurar itens no lado direito (colunas CÓD. SINAPI, QTD, UNIT, TOTAL)
+      const codItem = line.items.find(
+        (it) => it.x >= 100 && it.x <= 420 && REGEX_CODIGO_SERVICO.test(it.str)
+      );
+      const qtdMatch = line.text.match(REGEX_QTD_UNID);
+      if (!codItem || !qtdMatch) continue;
+
+      const codMatch = codItem.str.match(REGEX_CODIGO_SERVICO);
+      if (!codMatch) continue;
+      const codigo = codMatch[1].toUpperCase();
+
+      // Ignorar códigos que são apenas valores monetários/anos ou descrição solta sem colunas numéricas
+      const rightNums = line.items
+        .filter((it) => it.x >= 390)
+        .map((it) => it.str)
+        .join(' ');
+      const moneyMatches = Array.from(
+        rightNums.matchAll(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g)
+      ).map((m) => converterParaFloat(m[1]));
+
+      if (moneyMatches.length < 2) continue;
+
+      const valorTotal = moneyMatches[moneyMatches.length - 1];
+      const valorUnitario = moneyMatches[moneyMatches.length - 2];
+      const quantidade = converterParaFloat(qtdMatch[1]);
+      const unidade = normalizarUnidadeMedida(qtdMatch[2]);
+
+      if (valorTotal < 0.05 || valorTotal > 25000 || quantidade <= 0) continue;
+
+      const catTokens = line.items
+        .filter((it) => it.x < codItem.x - 4)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+
+      anchors.push({
+        lineIdx: i,
+        y: line.y,
+        codigo,
+        quantidade: Number(quantidade.toFixed(2)),
+        unidade,
+        valorUnitario: Number(valorUnitario.toFixed(2)),
+        valorTotal: Number(valorTotal.toFixed(2)),
+        categoria: catTokens,
+      });
+    }
+
+    // Reconstruir descrição e categoria a partir das linhas vizinhas de cada âncora
+    for (let a = 0; a < anchors.length; a++) {
+      const anc = anchors[a];
+      const sinapiInfo = sinapiDoSelo[anc.codigo];
+      const prevAnchorIdx = a === 0 ? -1 : anchors[a - 1].lineIdx;
+      const nextAnchorIdx =
+        a === anchors.length - 1 ? page.lines.length : anchors[a + 1].lineIdx;
+
+      const descStart =
+        prevAnchorIdx === -1
+          ? Math.max(0, anc.lineIdx - 8)
+          : Math.max(prevAnchorIdx + 1, Math.floor((prevAnchorIdx + anc.lineIdx) / 2) + 1);
+      const descEnd =
+        nextAnchorIdx === page.lines.length
+          ? Math.min(page.lines.length - 1, anc.lineIdx + 8)
+          : Math.min(nextAnchorIdx - 1, Math.ceil((anc.lineIdx + nextAnchorIdx) / 2));
+
+      const descParts: string[] = [];
+      const catParts: string[] = anc.categoria ? [anc.categoria] : [];
+
+      for (let li = descStart; li <= descEnd; li++) {
+        const l = page.lines[li];
+        if (!l || headerKeywords.test(l.text.trim())) continue;
+        if (/QUANTIDADE DE SERVI[ÇC]OS|P[ÁA]GINA\s+\d+/i.test(l.text)) continue;
+
+        const midDesc = l.items
+          .filter((it) => it.x >= 160 && it.x < 355)
+          .map((it) => it.str)
+          .join(' ')
+          .trim();
+        if (midDesc) {
+          // Se aparece "CÓDIGO: <outro>" antes da âncora atual, reiniciar buffer para não herdar texto do item anterior
+          const codInMid = midDesc.match(/C[ÓO]DIGO\s*:\s*([A-Z0-9.]+)/i);
+          if (codInMid && codInMid[1].toUpperCase() !== anc.codigo && li < anc.lineIdx) {
+            descParts.length = 0;
+            continue;
+          }
+          descParts.push(midDesc);
+          if (codInMid && codInMid[1].toUpperCase() === anc.codigo && li >= anc.lineIdx) {
+            break;
+          }
+        }
+
+        const leftCat = l.items
+          .filter((it) => it.x < 160 && Math.abs(l.y - anc.y) <= 24)
+          .map((it) => it.str)
+          .join(' ')
+          .trim();
+        if (leftCat && !catParts.includes(leftCat)) {
+          catParts.push(leftCat);
+        }
+      }
+
+      const descRaw = limparDescricaoServico(descParts.join(' '), anc.codigo);
+      const descricaoFinal = (
+        descRaw.length >= 6
+          ? descRaw
+          : sinapiInfo?.descricao || `SERVIÇO ${anc.codigo}`
+      ).toUpperCase();
+
+      const catFinal = (
+        catParts.join(' ').replace(/\s+/g, ' ').trim() ||
+        sinapiInfo?.categoria ||
+        'SERVIÇOS DE REFORMA'
+      ).toUpperCase();
+
+      if (!ehDescricaoInvalida(descricaoFinal)) {
+        itens.push({
+          id: uid('srv'),
+          codigoSinapi: anc.codigo,
+          categoria: catFinal,
+          descricao: descricaoFinal,
+          unidade: anc.unidade || sinapiInfo?.unidade || 'UN',
+          quantidade: anc.quantidade,
+          valorUnitario: anc.valorUnitario,
+          valorTotal: anc.valorTotal,
+        });
+      }
+    }
+  }
+
+  return itens;
+}
+
+function extrairItensPaginasIlustradas(
+  pages: PdfPageData[],
+  endExclusive: number,
+  sinapiDoSelo: Record<string, SinapiPriceEntry>
+): ServiceItem[] {
+  const itens: ServiceItem[] = [];
+  for (let p = 1; p < endExclusive; p++) {
+    const page = pages[p];
+    for (let i = 0; i < page.lines.length; i++) {
+      const line = page.lines[i];
+      const codMatch = line.text.match(REGEX_CODIGO_SERVICO);
+      const qtdMatch = line.text.match(REGEX_QTD_UNID);
+      if (!codMatch || !qtdMatch) continue;
+      const codigo = codMatch[1].toUpperCase();
+
+      // Nas páginas ilustradas, o VALOR TOTAL costuma quebrar na linha imediatamente abaixo!
+      const nextLine = page.lines[i + 1];
+      const combinedRight = [
+        line.items.filter((it) => it.x >= 440).map((it) => it.str).join(' '),
+        nextLine && Math.abs(line.y - nextLine.y) <= 18
+          ? nextLine.items.filter((it) => it.x >= 440).map((it) => it.str).join(' ')
+          : '',
+      ]
+        .join(' ')
+        .trim();
+
+      const nums = Array.from(
+        combinedRight.matchAll(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g)
+      ).map((m) => converterParaFloat(m[1]));
+      if (nums.length < 2) continue;
+
+      const valorUnitario = nums[0];
+      const valorTotal = nums[nums.length - 1];
+      const quantidade = converterParaFloat(qtdMatch[1]);
+      const unidade = normalizarUnidadeMedida(qtdMatch[2]);
+      if (valorTotal < 0.05 || valorTotal > 25000 || quantidade <= 0) continue;
+
+      const descParts: string[] = [];
+      for (let k = 0; k <= 5 && i + k < page.lines.length; k++) {
+        const lk = page.lines[i + k];
+        if (k > 0 && lk.y < line.y - 80) break;
+        const txt = lk.items
+          .filter((it) => it.x >= 210 && it.x < 405)
+          .map((it) => it.str)
+          .join(' ')
+          .trim();
+        if (txt) descParts.push(txt);
+      }
+
+      const sinapiInfo = sinapiDoSelo[codigo];
+      const descRaw = limparDescricaoServico(descParts.join(' '), codigo);
+      const descFinal = (
+        descRaw.length >= 6
+          ? descRaw
+          : sinapiInfo?.descricao || `SERVIÇO ${codigo}`
+      ).toUpperCase();
+
+      const catLeft = line.items
+        .filter((it) => it.x < 170)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+
+      if (!ehDescricaoInvalida(descFinal)) {
+        itens.push({
+          id: uid('srv'),
+          codigoSinapi: codigo,
+          categoria: (catLeft || sinapiInfo?.categoria || 'SERVIÇOS DE REFORMA').toUpperCase(),
+          descricao: descFinal,
+          unidade: unidade || sinapiInfo?.unidade || 'UN',
+          quantidade: Number(quantidade.toFixed(2)),
+          valorUnitario: Number(valorUnitario.toFixed(2)),
+          valorTotal: Number(valorTotal.toFixed(2)),
+        });
+      }
+    }
+  }
+  return deduplicarServicos(itens);
+}
+
+interface RoomBlockEvent {
+  codigo: string;
+  categoria: string;
+  descricao: string;
+  quantidade: number;
+  unidade: string;
+  legendas: string;
+}
+
+function extrairEventosComLegendas(
+  pages: PdfPageData[],
+  endExclusive: number
+): { eventos: RoomBlockEvent[]; observacoes: string; dataVisita: string } {
+  const eventos: RoomBlockEvent[] = [];
+  let observacoes = '';
+  let dataVisita = '';
+
+  for (let p = 1; p < endExclusive; p++) {
+    const page = pages[p];
+    const anchors: Array<{
+      lineIdx: number;
+      y: number;
+      codigo: string;
+      categoria: string;
+      quantidade: number;
+      unidade: string;
+    }> = [];
+
+    for (let i = 0; i < page.lines.length; i++) {
+      const l = page.lines[i];
+      if (/QUANTIDADE DE SERVI[ÇC]OS/i.test(l.text)) continue;
+
+      const dataM = l.text.match(/DATA DA VISITA[:\s]*(\d{2}\/\d{2}\/\d{4})/i);
+      if (dataM) dataVisita = dataM[1];
+
+      const codItem = l.items.find(
+        (it) => it.x >= 150 && it.x <= 245 && REGEX_CODIGO_SERVICO.test(it.str)
+      );
+      const qtdM = l.text.match(REGEX_QTD_UNID);
+      if (!codItem || !qtdM) continue;
+      const cm = codItem.str.match(REGEX_CODIGO_SERVICO);
+      if (!cm) continue;
+
+      const cat = l.items
+        .filter((it) => it.x < codItem.x - 4)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+
+      anchors.push({
+        lineIdx: i,
+        y: l.y,
+        codigo: cm[1].toUpperCase(),
+        categoria: cat,
+        quantidade: converterParaFloat(qtdM[1]),
+        unidade: normalizarUnidadeMedida(qtdM[2]),
+      });
+    }
+
+    for (let a = 0; a < anchors.length; a++) {
+      const anc = anchors[a];
+      const nextY =
+        a === anchors.length - 1 ? 25 : anchors[a + 1].y + 8;
+
+      const descParts: string[] = [];
+      const legParts: string[] = [];
+
+      for (let li = anc.lineIdx; li < page.lines.length; li++) {
+        const l = page.lines[li];
+        if (l.y < nextY) break;
+        if (/P[ÁA]GINA\s+\d+|QUANTIDADE DE SERVI[ÇC]OS|VALOR TOTAL ESTIMADO|DATA DA VISITA/i.test(l.text)) {
+          break;
+        }
+        // Legendas de foto/croqui ficam abaixo do texto do serviço (gap vertical maior ou centralizadas)
+        const dMid = l.items
+          .filter((it) => it.x >= 210 && it.x < 405 && l.y >= anc.y - 105)
+          .map((it) => it.str)
+          .join(' ')
+          .trim();
+        if (dMid && l.y >= anc.y - 105) {
+          descParts.push(dMid);
+        } else if (l.y < anc.y - 105) {
+          legParts.push(l.text);
+        }
+      }
+
+      eventos.push({
+        codigo: anc.codigo,
+        categoria: anc.categoria.toUpperCase(),
+        descricao: descParts.join(' ').toUpperCase(),
+        quantidade: Number(anc.quantidade.toFixed(2)),
+        unidade: anc.unidade,
+        legendas: legParts.join(' ').toUpperCase(),
+      });
+    }
+
+    // Capturar bloco de OBSERVAÇÕES se existir na página
+    const obsIdx = page.lines.findIndex((l) => /^OBSERVA[ÇC][ÕO]ES$/i.test(l.text.trim()));
+    if (obsIdx >= 0) {
+      observacoes = page.lines
+        .slice(obsIdx + 1)
+        .filter((l) => !/P[ÁA]GINA\s+\d+/i.test(l.text))
+        .map((l) => l.text)
+        .join(' ')
+        .trim();
+    }
+  }
+
+  return { eventos, observacoes, dataVisita };
+}
+
+interface DetectedRoom {
+  nome: string;
+  ehBanheiro: boolean;
+  areaM2: number;
+  rebocoM2: number;
+  pinturaM2: number;
+  peDireito: number;
+  perimetroLiquido?: number;
+}
+
+function extrairAmbientesReaisDoPdf(
+  eventos: RoomBlockEvent[],
+  itens: ServiceItem[]
+): { ambientes: RoomEnvironment[]; extraiuReais: boolean } {
+  // Usar eventos das páginas ilustradas (pois carregam as legendas do croqui!);
+  // se não houver eventos ilustrados, usar a lista de itens do Quadro Resumido.
+  const fonte: RoomBlockEvent[] =
+    eventos.length > 0
+      ? eventos
+      : itens.map((it) => ({
+          codigo: it.codigoSinapi,
+          categoria: it.categoria,
+          descricao: it.descricao,
+          quantidade: it.quantidade,
+          unidade: it.unidade,
+          legendas: '',
+        }));
+
+  // 1) Agrupar blocos iniciados por serviços de PISO (97634, 87620, 87247) com área em M²
+  const pisoCodes = new Set(['97634', '87620', '87247']);
+  const roomBlocks: Array<{
+    areaPiso: number;
+    rebocoM2: number;
+    pinturaM2: number;
+    impermeabM2: number;
+    ceramicaParedeM2: number;
+    peDireito: number;
+    textContext: string;
+    hasWcItem: boolean;
+    hasQuartoSalaItem: boolean;
+    hasCozinhaItem: boolean;
+    hasAreaServicoItem: boolean;
+  }> = [];
+
+  for (let i = 0; i < fonte.length; i++) {
+    const ev = fonte[i];
+    const ehPiso =
+      (pisoCodes.has(ev.codigo) || ev.categoria.includes('PISO')) &&
+      ev.unidade === 'M²' &&
+      ev.quantidade >= 0.8 &&
+      ev.quantidade <= 80;
+
+    if (ehPiso) {
+      const current = roomBlocks[roomBlocks.length - 1];
+      const mesmoBlocoPiso =
+        current &&
+        Math.abs(current.areaPiso - ev.quantidade) <= 0.05 &&
+        !current.hasWcItem &&
+        current.rebocoM2 === 0;
+
+      if (mesmoBlocoPiso) {
+        current.textContext += ` ${ev.legendas} ${ev.descricao}`;
+      } else if (
+        !current ||
+        Math.abs(current.areaPiso - ev.quantidade) > 0.05 ||
+        current.rebocoM2 > 0
+      ) {
+        roomBlocks.push({
+          areaPiso: ev.quantidade,
+          rebocoM2: 0,
+          pinturaM2: 0,
+          impermeabM2: 0,
+          ceramicaParedeM2: 0,
+          peDireito: 2.7,
+          textContext: `${ev.categoria} ${ev.descricao} ${ev.legendas}`,
+          hasWcItem: false,
+          hasQuartoSalaItem: false,
+          hasCozinhaItem: false,
+          hasAreaServicoItem: false,
+        });
+      }
+      continue;
+    }
+
+    const active = roomBlocks[roomBlocks.length - 1];
+    if (!active) continue;
+
+    // Interromper associação quando chegar em TRANSPORTES / ESCADA / FACHADA
+    if (ev.categoria.includes('TRANSPORTE') || ev.categoria.includes('FACHADA')) {
+      continue;
+    }
+
+    const ctx = `${ev.categoria} ${ev.descricao} ${ev.legendas}`;
+    active.textContext += ` ${ctx}`;
+
+    // Capturar altura das paredes citada em legendas (ex.: "ALTURA DE 2,80M")
+    const altM = ev.legendas.match(
+      /(?:CHAPISCO|MASSA\s+[ÚU]NICA|REBOCO|EMBO[ÇC]O).*?ALTURA\s+DE\s+(\d(?:[.,]\d{1,2})?)\s*M\b/i
+    );
+    if (altM) {
+      const h = converterParaFloat(altM[1]);
+      if (h >= 2.1 && h <= 4.0) active.peDireito = h;
+    }
+
+    // Reboco / massa única (ignora "EMBAIXO DA ESCADA" ou trechos isolados pequenos após esquadria)
+    const isEscada = /ESCADA|MURO|FACHADA/i.test(ev.legendas);
+    if (
+      !isEscada &&
+      ev.unidade === 'M²' &&
+      (ev.codigo === '87529' || ev.codigo === '87535' || ev.codigo === '87879')
+    ) {
+      if (ev.quantidade > active.rebocoM2 && ev.quantidade >= 4) {
+        active.rebocoM2 = ev.quantidade;
+      }
+    }
+    if (!isEscada && ev.unidade === 'M²' && ev.codigo === '88489') {
+      if (ev.quantidade > active.pinturaM2) active.pinturaM2 = ev.quantidade;
+    }
+    if (ev.unidade === 'M²' && ev.codigo === '98555') {
+      active.impermeabM2 = ev.quantidade;
+    }
+    if (ev.unidade === 'M²' && ev.codigo === '87267') {
+      active.ceramicaParedeM2 = ev.quantidade;
+    }
+
+    if (
+      ['COMP.12', '86888', '86889', '86906', '86943', '100849', '28.01.06U', '94569'].includes(
+        ev.codigo
+      ) ||
+      /\b(?:BANHEIRO|BWC|WC|VASO\s+SANIT|CHUVEIRO|LAVAT[ÓO]RIO)\b/i.test(ctx)
+    ) {
+      active.hasWcItem = true;
+    }
+    if (
+      ev.codigo === '94570' ||
+      /\b(?:QUARTO|SALA|DORMIT[ÓO]RIO)\b/i.test(ev.legendas)
+    ) {
+      active.hasQuartoSalaItem = true;
+    }
+    if (/\b(?:COZINHA|PIA|BANCADA)\b/i.test(ev.legendas)) {
+      active.hasCozinhaItem = true;
+    }
+    if (/\b(?:[ÁA]REA\s+DE\s+SERVI[ÇC]O|LAVANDERIA|TANQUE)\b/i.test(ev.legendas)) {
+      active.hasAreaServicoItem = true;
+    }
+  }
+
+  const detected: DetectedRoom[] = [];
+  let quartoIdx = 0;
+
+  for (const b of roomBlocks) {
+    const isWc =
+      b.hasWcItem ||
+      b.impermeabM2 > 0 ||
+      b.ceramicaParedeM2 > 0 ||
+      (b.areaPiso > 0 && b.areaPiso <= 3.6 && !b.hasCozinhaItem && !b.hasAreaServicoItem);
+
+    let nome = '';
+    if (isWc && !detected.some((d) => d.ehBanheiro)) {
+      nome = 'BANHEIRO / WC';
+    } else if (b.hasCozinhaItem) {
+      nome = 'COZINHA';
+    } else if (b.hasAreaServicoItem) {
+      nome = 'ÁREA DE SERVIÇO';
+    } else if (b.hasQuartoSalaItem) {
+      quartoIdx += 1;
+      nome = quartoIdx === 1 ? 'QUARTO / SALA' : `QUARTO ${String(quartoIdx).padStart(2, '0')}`;
+    } else {
+      quartoIdx += 1;
+      nome = quartoIdx === 1 ? 'SALA / QUARTO' : `CÔMODO ${String(quartoIdx).padStart(2, '0')}`;
+    }
+
+    // Se for BWC e houver impermeabilização (piso + paredes 1,00m), obter perímetro líquido real!
+    const perimetroLiquido =
+      isWc && b.impermeabM2 > b.areaPiso + 1.5
+        ? Number((b.impermeabM2 - b.areaPiso).toFixed(2))
+        : undefined;
+
+    detected.push({
+      nome,
+      ehBanheiro: isWc && !detected.some((d) => d.ehBanheiro),
+      areaM2: Number(b.areaPiso.toFixed(2)),
+      rebocoM2: Number((b.rebocoM2 || 0).toFixed(2)),
+      pinturaM2: Number((b.pinturaM2 || 0).toFixed(2)),
+      peDireito: Number((b.peDireito || 2.7).toFixed(2)),
+      perimetroLiquido,
+    });
+  }
+
+  // Fallback se não houve bloco de PISO explícito, mas há Impermeabilização (98555)
+  // ou Forro PVC (96485)
+  if (detected.length === 0) {
+    return { ambientes: criarAmbientesPadraoUh(), extraiuReais: false };
+  }
+
+  // Garantir sempre ao menos 1 ambiente marcado como banheiro (mantendo áreas reais)
+  if (!detected.some((d) => d.ehBanheiro)) {
+    const wcFallback = criarAmbientesPadraoUh().find((a) => a.ehBanheiro);
+    if (wcFallback) {
+      detected.push({
+        nome: wcFallback.nome,
+        ehBanheiro: true,
+        areaM2: wcFallback.areaM2,
+        rebocoM2: wcFallback.rebocoM2,
+        pinturaM2: wcFallback.pinturaM2,
+        peDireito: wcFallback.peDireito,
+      });
+    }
+  }
+
+  // Contagens elétricas reais extraídas do laudo para distribuir nos ambientes
+  const qtdLuz =
+    itens.find((i) => i.codigoSinapi === '103782')?.quantidade ||
+    itens.find((i) => i.codigoSinapi === 'COMP.14')?.quantidade ||
+    detected.length;
+  const qtdInt =
+    itens.find((i) => i.codigoSinapi === 'COMP.14')?.quantidade || detected.length;
+  const qtdTug =
+    (itens.find((i) => i.codigoSinapi === 'COMP.15')?.quantidade || 0) +
+    (itens.find((i) => i.codigoSinapi === '92008')?.quantidade || 0);
+  const temChuveiro = itens.some(
+    (i) =>
+      i.codigoSinapi === '28.01.06U' ||
+      i.codigoSinapi === '86906' ||
+      i.descricao.includes('CHUVEIRO')
+  );
+
+  const nonWcCount = Math.max(1, detected.filter((d) => !d.ehBanheiro).length);
+  const luzRestante = Math.max(0, Math.round(qtdLuz) - 1);
+  const tugRestante = Math.max(0, Math.round(qtdTug) - 1);
+
+  const ambientes: RoomEnvironment[] = detected.map((d, idx) => {
+    const dims = calcularDimensoesParaArea(d.areaM2, d.ehBanheiro, d.perimetroLiquido);
+    const perim = 2 * (dims.largura + dims.comprimento);
+    const rebocoPadrao = Number((perim * d.peDireito * 0.88).toFixed(2));
+    const rebocoFinal = d.rebocoM2 > 0 ? d.rebocoM2 : rebocoPadrao;
+    const pinturaFinal = d.pinturaM2 > 0 ? d.pinturaM2 : d.ehBanheiro ? 0 : rebocoFinal;
+
+    return {
+      id: `amb-${idx + 1}-${d.ehBanheiro ? 'wc' : 'r'}`,
+      nome: d.nome,
+      largura: dims.largura,
+      comprimento: dims.comprimento,
+      peDireito: d.peDireito,
+      areaM2: d.areaM2,
+      rebocoM2: rebocoFinal,
+      pinturaM2: pinturaFinal,
+      rodapeM: Number(Math.max(0, perim - 0.8).toFixed(2)),
+      ehBanheiro: d.ehBanheiro,
+      pontosLuz: d.ehBanheiro
+        ? 1
+        : Math.max(1, Math.round(luzRestante / nonWcCount)),
+      interruptores: d.ehBanheiro
+        ? 1
+        : Math.max(1, Math.round(Math.max(0, Math.round(qtdInt) - 1) / nonWcCount)),
+      tomadas10a: d.ehBanheiro
+        ? 1
+        : Math.max(1, Math.round(tugRestante / nonWcCount)),
+      tomadas20a: d.nome.includes('COZINHA') ? 2 : 0,
+      pontoChuveiro: d.ehBanheiro && temChuveiro ? 1 : 0,
+      distanciaQdcM: d.ehBanheiro ? 4.5 : 3.0 + idx * 1.2,
+    };
+  });
+
+  return { ambientes, extraiuReais: true };
 }
 
 export async function processarLaudoPdf(
   file: File,
-  sinapiBanco: Record<string, SinapiPriceEntry>
+  sinapiBancoGlobal: Record<string, SinapiPriceEntry>,
+  sinapiPorSelo?: Record<string, Record<string, SinapiPriceEntry>>
 ): Promise<{
   unit: MorarBemUnit;
+  seloChave: string;
   novosPrecos: SinapiPriceEntry[];
 }> {
-  const texto = await extrairTextoPdf(file);
+  const pages = await extrairPaginasPdf(file);
+  const texto = pages.map((p) => p.text).join('\n');
   const baseName = file.name.replace(/\.pdf$/i, '');
   const parsedFn = parseNomeArquivoLaudo(file.name);
 
-  // Extrair metadados básicos do nome do arquivo (prioritário quando no padrão) e do texto do PDF
+  // 1) Cabeçalho estruturado da página 1 (prioriza Declaração + colunas por coordenada X)
+  const hdr = extrairHeaderPagina1(pages[0]);
+
   const cpfMatchFn = baseName.match(/(?:^|[_ -])(\d{11})(?:[_ -]|$)/);
-  const cpfMatchTxt =
-    texto.match(/CPF[:\s]*([\d.-]{11,14})/i) ||
-    texto.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/);
   const cpfRaw = parsedFn.matchedPattern
     ? parsedFn.cpfLimpo
-    : cpfMatchTxt?.[1] || cpfMatchFn?.[1] || '';
+    : hdr.cpf || cpfMatchFn?.[1] || '';
 
-  const quadraMatch = texto.match(/QUADRA[:\s]+([A-Za-z0-9-]{1,6})/i);
-  const uhMatch = texto.match(/(?:UNIDADE HABITACIONAL|\bUH\b)[:\s]+([A-Za-z0-9-]{1,6})/i);
-  const setorMatch = texto.match(/SETOR[:\s]+([A-Za-z0-9-]{1,6})/i);
-  const poligonalMatch = texto.match(/POLIGONAL[:\s]+([A-Za-zÀ-ú0-9 /\-]{3,40})/i);
-  const benefMatch = texto.match(
-    /(?:PROPRIET[ÁA]RIO|BENEFICI[ÁA]RIO)[:\s]+([A-Za-zÀ-ú\s]{4,60})/i
-  );
-  const munMatch = texto.match(/(?:MUNIC[ÍI]PIO|CIDADE)[:\s]+([A-Za-zÀ-ú\s]{3,30})/i);
-  const bairroMatch = texto.match(/BAIRRO[:\s]+([A-Za-zÀ-ú\s]{3,30})/i);
-  const endMatch = texto.match(/ENDERE[ÇC]O[:\s]+([A-Za-zÀ-ú0-9,.\-/\s]{5,70})/i);
-  const telMatch = texto.match(/(?:TELEFONE|CELULAR|TEL)[:\s]+([\d()\-\s]{8,18})/i);
-  const cepMatch = texto.match(/CEP[:\s]+([\d.-]{8,10})/i);
-
-  const quadra = parsedFn.matchedPattern
-    ? parsedFn.quadra
-    : (quadraMatch?.[1] || '—').trim().toUpperCase();
-  const uhRaw = (uhMatch?.[1] || '—').trim().toUpperCase();
+  const quadraRaw = (hdr.quadra || '—').trim().toUpperCase();
+  const quadra = parsedFn.matchedPattern ? parsedFn.quadra : quadraRaw;
+  const uhRaw = (hdr.unidadeHabitacional || '—').trim().toUpperCase();
   const uh = parsedFn.matchedPattern
     ? parsedFn.unidadeHabitacional
     : /^\d+$/.test(uhRaw)
@@ -452,7 +1429,7 @@ export async function processarLaudoPdf(
 
   let proprietario = parsedFn.matchedPattern
     ? parsedFn.proprietario
-    : benefMatch?.[1]?.split(/\n|CPF|RG/i)[0]?.trim() || '';
+    : hdr.proprietario.trim();
   if (!proprietario && cpfMatchFn) {
     proprietario = baseName
       .slice(cpfMatchFn.index! + cpfMatchFn[0].length)
@@ -468,55 +1445,32 @@ export async function processarLaudoPdf(
         : 'Beneficiário Cadastrado';
   }
 
-  // Extrair linhas de serviços SINAPI com valores monetários
-  const itensBrutos: ServiceItem[] = [];
-  const linhas = texto.split('\n');
-  for (const linha of linhas) {
-    const l = linha.trim();
-    if (l.length < 10) continue;
-    const codMatch = l.match(/\b(\d{5,6})\b/);
-    const nums = Array.from(l.matchAll(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g)).map(
-      (m) => converterParaFloat(m[1])
-    );
-    if (codMatch && nums.length >= 2) {
-      const cod = codMatch[1];
-      const sinapiInfo = sinapiBanco[cod];
-      const vTot = nums[nums.length - 1];
-      const vUnit = nums.length >= 3 ? nums[nums.length - 2] : vTot;
-      const qtd =
-        nums.length >= 3
-          ? nums[nums.length - 3]
-          : vUnit > 0
-            ? Number((vTot / vUnit).toFixed(2))
-            : 1;
-      const descExtraida = l
-        .replace(cod, '')
-        .replace(/(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const desc =
-        sinapiInfo?.descricao || (descExtraida.length >= 6 ? descExtraida : `Serviço SINAPI ${cod}`);
-      if (!ehDescricaoInvalida(desc) && vTot >= 0.05 && vTot <= 16000) {
-        itensBrutos.push({
-          id: uid('srv'),
-          codigoSinapi: cod,
-          categoria: sinapiInfo?.categoria || 'SERVIÇOS DE REFORMA',
-          descricao: desc.toUpperCase(),
-          unidade: sinapiInfo?.unidade || 'UN',
-          quantidade: qtd > 0 && qtd <= 10000 ? Number(qtd.toFixed(2)) : 1,
-          valorUnitario: vUnit > 0 ? Number(vUnit.toFixed(2)) : Number(vTot.toFixed(2)),
-          valorTotal: Number(vTot.toFixed(2)),
-        });
-      }
-    }
-  }
+  const seloChave = normalizarChaveSelo(selo);
+  // Busca do banco SINAPI estritamente pelo Selo correspondente (com fallback global se ainda não houver preço no Selo)
+  const sinapiDoSelo = obterBancoSinapiPorSelo(
+    sinapiPorSelo,
+    sinapiBancoGlobal,
+    seloChave
+  );
 
-  const itens = deduplicarServicos(itensBrutos);
+  // 2) Localizar QUADRO RESUMIDO DE SERVIÇOS (evita duplicação com páginas ilustradas!)
+  const quadroIdx = pages.findIndex((p) =>
+    /QUADRO RESUMIDO DE SERVI[ÇC]OS\b/i.test(p.text) &&
+    !/EXTRAS|ADITIVOS/i.test(p.lines[0]?.text || '')
+  );
+
+  const itens =
+    quadroIdx >= 0
+      ? extrairItensDoQuadroResumido(pages, quadroIdx, sinapiDoSelo)
+      : extrairItensPaginasIlustradas(pages, pages.length, sinapiDoSelo);
+
   const somaItens = Number(itens.reduce((acc, i) => acc + i.valorTotal, 0).toFixed(2));
 
-  // Detectar valor total oficial declarado da OS
+  // 3) Detectar valor total oficial declarado do laudo
   const totalRegex = [
-    /(?:VALOR\s+TOTAL\s+DA\s+OS|VALOR\s+DA\s+OS|TOTAL\s+GERAL|VALOR\s+TOTAL\s+ESTIMADO|VALOR\s+TOTAL\s+DOS\s+SERVI[ÇC]OS)[:\s-]*R?\$?\s*([\d.,]+)/i,
+    /VALOR\s+TOTAL\s+ESTIMADO\s*\(?LAUDO\)?[:\s-]*R?\$?\s*([\d.,]+)/i,
+    /(?:VALOR\s+TOTAL\s+DA\s+OS|VALOR\s+DA\s+OS|TOTAL\s+GERAL|VALOR\s+TOTAL\s+DOS\s+SERVI[ÇC]OS)[:\s-]*R?\$?\s*([\d.,]+)/i,
+    /QUANTIDADE\s+DE\s+SERVI[ÇC]OS\s*:?\s*\d+\s+R?\$?\s*([\d.,]+)/i,
     /TOTAL[:\s]+R\$\s*([\d.,]+)/i,
   ];
   let valorOficial = 0;
@@ -536,56 +1490,77 @@ export async function processarLaudoPdf(
   if (valorOficial > 0 && valorOficial <= TETO_ORCAMENTO_MORAR_BEM) {
     if (Math.abs(valorOficial - somaItens) <= 0.1) {
       valorFinal = valorOficial;
-      auditoria = '100% de paridade exata com a OS original do laudo.';
+      auditoria = `100% de paridade exata com o laudo (${itens.length} serviços).`;
     } else if (somaItens > TETO_ORCAMENTO_MORAR_BEM || somaItens === 0) {
       valorFinal = valorOficial;
-      auditoria = `Valor oficial da OS restabelecido (R$ ${valorOficial.toFixed(2)}).`;
+      auditoria = `Valor oficial do laudo restabelecido (R$ ${valorOficial.toFixed(2)}).`;
     } else {
       valorFinal = valorOficial;
-      auditoria = `Valor oficial da OS identificado (${itens.length} serviços extraídos).`;
+      auditoria = `Valor oficial do laudo identificado (${itens.length} serviços extraídos).`;
     }
   } else if (somaItens > TETO_ORCAMENTO_MORAR_BEM) {
     valorFinal = Number((somaItens / 2).toFixed(2));
     auditoria = 'Possível duplicação de itens no PDF detectada; revise os serviços.';
   }
 
+  // 4) Extrair áreas reais dos cômodos / WC a partir dos serviços e legendas do PDF
+  const illustratedEnd = quadroIdx >= 0 ? quadroIdx : pages.length;
+  const { eventos, observacoes } = extrairEventosComLegendas(pages, illustratedEnd);
+  const { ambientes, extraiuReais } = extrairAmbientesReaisDoPdf(eventos, itens);
+
+  if (extraiuReais) {
+    const wc = ambientes.find((a) => a.ehBanheiro);
+    if (wc) {
+      auditoria += ` Área real BWC: ${wc.areaM2.toFixed(2).replace('.', ',')} m².`;
+    }
+  }
+
   const hasWc = itens.some((i) =>
-    ['SANIT', 'CHUVEIRO', 'VASO'].some((k) => i.descricao.toUpperCase().includes(k))
+    ['SANIT', 'CHUVEIRO', 'VASO', 'BANHEIRO', 'ESGOTO PARA BANHEIRO'].some((k) =>
+      i.descricao.toUpperCase().includes(k)
+    )
   );
   const textoUp = texto.toUpperCase();
   const diagnosticoWc: WcDiagnosticStatus = hasWc
     ? 'existente_com_reforma'
-    : textoUp.includes('BANHEIRO') || textoUp.includes('WC')
+    : textoUp.includes('BANHEIRO') || textoUp.includes('BWC') || textoUp.includes('WC')
       ? 'existente_sem_reforma'
       : 'ausente';
 
-  const ambientes = criarAmbientesPadraoUh();
   const saldoInicial = Number(Math.max(0, TETO_ORCAMENTO_MORAR_BEM - valorFinal).toFixed(2));
   const complementos = gerarComplementosDentroDoTeto(
     itens,
     ambientes,
     valorFinal,
     TETO_ORCAMENTO_MORAR_BEM,
-    sinapiBanco,
+    sinapiDoSelo,
     diagnosticoWc
   );
 
-  // Atualizar preços encontrados
+  // Atualizar preços encontrados isoladamente no bucket do Selo correspondente
   const novosPrecos: SinapiPriceEntry[] = [];
   for (const it of itens) {
     if (it.codigoSinapi !== '-' && it.valorUnitario > 0.05) {
-      const existing = sinapiBanco[it.codigoSinapi];
+      const existingInSelo = sinapiPorSelo?.[seloChave]?.[it.codigoSinapi];
       novosPrecos.push({
         codigo: it.codigoSinapi,
+        selo: seloChave,
         categoria: it.categoria,
         descricao: it.descricao,
         unidade: it.unidade,
         precoUnitario: it.valorUnitario,
-        ocorrencias: (existing?.ocorrencias || 0) + 1,
-        laudos: Array.from(new Set([...(existing?.laudos || []), file.name])),
+        ocorrencias: (existingInSelo?.ocorrencias || 0) + 1,
+        laudos: Array.from(new Set([...(existingInSelo?.laudos || []), file.name])),
       });
     }
   }
+
+  const cidadeLimpa =
+    hdr.cidade && !pareceLogradouro(hdr.cidade)
+      ? hdr.cidade.toUpperCase()
+      : 'RECIFE';
+  const bairroLimpo = (hdr.bairro || 'Não informado').trim().toUpperCase();
+  const enderecoLimpo = (hdr.endereco || `Imóvel ${selo}`).trim().toUpperCase();
 
   const now = new Date().toISOString();
   const unit: MorarBemUnit = {
@@ -593,21 +1568,22 @@ export async function processarLaudoPdf(
     nomeArquivoPdf: file.name,
     cabecalho: {
       selo,
-      poligonal: normalizarPoligonal(poligonalMatch?.[1] || ''),
-      setor: setorMatch?.[1]?.trim() || '—',
+      poligonal: normalizarPoligonal(hdr.poligonal || ''),
+      setor: hdr.setor?.trim() || '—',
       quadra,
       unidadeHabitacional: uh,
       proprietario: proprietario.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(),
       cpf: formatarCpf(cpfRaw),
       cpfLimpo: normalizarCpf(cpfRaw),
-      rg: '—',
-      telefone: telMatch?.[1]?.trim() || 'Não informado',
-      bairro: (bairroMatch?.[1]?.split(/\n/)[0] || 'Primavera').trim().toUpperCase(),
-      cidade: (munMatch?.[1]?.split(/\n/)[0] || 'Recife').trim().toUpperCase(),
+      rg: hdr.rg?.trim() || '—',
+      telefone: hdr.telefone?.trim() || 'Não informado',
+      bairro: bairroLimpo,
+      cidade: cidadeLimpa,
       estado: 'PE',
-      endereco: (endMatch?.[1]?.split(/\n/)[0] || `Imóvel ${selo}`).trim().toUpperCase(),
-      cep: cepMatch?.[1]?.trim() || 'Não informado',
-      diagnosticoInicial: 'Reformas prioritárias e melhorias de salubridade habitacional',
+      endereco: enderecoLimpo,
+      cep: hdr.cep?.trim() || 'Não informado',
+      diagnosticoInicial:
+        observacoes || 'Reformas prioritárias e melhorias de salubridade habitacional',
       diagnosticoWc,
       valorTotalLaudo: valorFinal,
       auditoriaReconciliacao: auditoria,
@@ -622,7 +1598,39 @@ export async function processarLaudoPdf(
     updatedAt: now,
   };
 
-  return { unit, novosPrecos };
+  return { unit, seloChave, novosPrecos };
+}
+
+/**
+ * Mescla novas unidades extraídas de PDF com a lista existente.
+ * Se já houver UH com o mesmo CPF (11 dígitos) ou mesmo nomeArquivoPdf,
+ * atualiza o registro preservando o `id` (mantendo vínculos com Pesquisa WC e medições).
+ */
+export function mesclarUnidadesMorarBem(
+  atuais: MorarBemUnit[],
+  novas: MorarBemUnit[]
+): MorarBemUnit[] {
+  const result = [...atuais];
+  for (const nova of novas) {
+    const cpfN = nova.cabecalho.cpfLimpo;
+    const arqN = (nova.nomeArquivoPdf || '').trim().toLowerCase();
+    const idx = result.findIndex((ex) => {
+      if (cpfN && cpfN.length === 11 && ex.cabecalho.cpfLimpo === cpfN) return true;
+      if (arqN && (ex.nomeArquivoPdf || '').trim().toLowerCase() === arqN) return true;
+      return false;
+    });
+    if (idx >= 0) {
+      result[idx] = {
+        ...nova,
+        id: result[idx].id,
+        createdAt: result[idx].createdAt,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      result.unshift(nova);
+    }
+  }
+  return result;
 }
 
 export function gerarSvgCroqui(unit: MorarBemUnit): string {

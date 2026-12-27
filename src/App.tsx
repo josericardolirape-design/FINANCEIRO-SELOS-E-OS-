@@ -30,11 +30,18 @@ import {
   saveDatabase,
   uid,
 } from './lib/db';
-import { googleSignIn, googleSignOut, initAuth } from './lib/googleAuth';
+import { mesclarUnidadesMorarBem } from './lib/morarBemEngine';
 import {
-  listAppDriveFiles,
-  uploadOrUpdateFileInDrive,
-} from './lib/googleDrive';
+  formatFirestoreErrorMessage,
+  testConnection,
+} from './lib/firebase';
+import {
+  createEmptyManifest,
+  loadDatabaseFromFirestore,
+  syncDatabaseDiffToFirestore,
+  type RemoteSyncManifest,
+} from './lib/firestoreSync';
+import { googleSignIn, googleSignOut, initAuth } from './lib/googleAuth';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { DashboardView } from './components/DashboardView';
 import { ReconciliationView } from './components/ReconciliationView';
@@ -48,7 +55,6 @@ import {
   OfflineIndicator,
   PWAInstallButton,
 } from './components/PWAInstallButton';
-import { ConfirmModal } from './components/ConfirmModal';
 
 const NAV_ITEMS: Array<{
   id: AppRoute;
@@ -57,24 +63,24 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Visão Geral', shortLabel: 'Início', icon: LayoutDashboard },
-  { id: 'cruzamento', label: 'Cruzamento & Teto', shortLabel: 'Cruzar', icon: GitCompareArrows },
+  { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
   { id: 'selos', label: 'Valores Selos', shortLabel: 'Selos', icon: FileSpreadsheet },
   { id: 'morar-bem', label: 'Morar Bem PE', shortLabel: 'Laudos', icon: FileUp },
   { id: 'fios', label: 'Fios Elétricos', shortLabel: 'Fios', icon: Ruler },
   { id: 'wc', label: 'Pesquisa WC', shortLabel: 'WC', icon: Bath },
   { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: BarChart3 },
-  { id: 'sync', label: 'Offline & Drive', shortLabel: 'Drive', icon: Cloud },
+  { id: 'sync', label: 'Offline & Nuvem', shortLabel: 'Nuvem', icon: Cloud },
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
-  dashboard: 'Visão Geral',
-  cruzamento: 'Cruzamento PDF × Excel & Teto',
+  dashboard: 'Análise Serviços OS e Adequação Financeira',
+  cruzamento: 'Análise Serviços OS e Adequação Financeira',
   selos: 'Projeto Valores Selos',
   'morar-bem': 'Otimizador Morar Bem PE',
   fios: 'Fios Elétricos & Calibração',
   wc: 'Pesquisa do WC',
   relatorios: 'Relatórios Comparativos',
-  sync: 'Banco Offline & Google Drive',
+  sync: 'Banco Offline & Firestore',
 };
 
 const MOBILE_BOTTOM_TABS: AppRoute[] = [
@@ -98,21 +104,29 @@ export default function App() {
   const [needsAuth, setNeedsAuth] = useState(true);
   const [offlineModeAccepted, setOfflineModeAccepted] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [activeWireUnitId, setActiveWireUnitId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [pendingDriveUpload, setPendingDriveUpload] = useState<{
-    name: string;
-    blob: Blob;
-    mimeType: string;
-  } | null>(null);
-  const [uploadingDrive, setUploadingDrive] = useState(false);
+  const [cloudSync, setCloudSync] = useState<{
+    status: 'idle' | 'loading' | 'saving' | 'ok' | 'error';
+    message: string;
+    lastSyncAt: string | null;
+  }>({
+    status: 'idle',
+    message: '',
+    lastSyncAt: null,
+  });
 
   const saveTimerRef = useRef<number | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const manifestRef = useRef<RemoteSyncManifest>(createEmptyManifest());
+  const cloudLoadedForUidRef = useRef<string | null>(null);
+  const isSyncingCloudRef = useRef(false);
+  const dbRef = useRef<AppDatabase>(db);
+  dbRef.current = db;
 
   const showToast = useCallback(
     (msg: string, tone: 'ok' | 'err' | 'info' = 'info') => {
@@ -126,6 +140,11 @@ export default function App() {
     const t = window.setTimeout(() => setToast(null), 4200);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  // Test Firestore backend reachability once on startup
+  useEffect(() => {
+    testConnection().catch(() => undefined);
+  }, []);
 
   // Load local offline database on boot
   useEffect(() => {
@@ -149,21 +168,131 @@ export default function App() {
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsub = initAuth(
-      (signedInUser, token) => {
+      (signedInUser) => {
         setUser(signedInUser);
-        setAccessToken(token);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
       },
       () => {
         setUser(null);
-        setAccessToken(null);
+        manifestRef.current = createEmptyManifest();
+        cloudLoadedForUidRef.current = null;
         setNeedsAuth(true);
         setIsCheckingAuth(false);
       }
     );
     return unsub;
   }, []);
+
+  // Load Firestore data once after auth + local db are ready
+  useEffect(() => {
+    if (!dbReady || !user) return;
+    if (cloudLoadedForUidRef.current === user.uid) return;
+    cloudLoadedForUidRef.current = user.uid;
+
+    let cancelled = false;
+    setCloudSync({
+      status: 'loading',
+      message: 'Carregando registros do Firebase Firestore...',
+      lastSyncAt: manifestRef.current.lastSyncAt,
+    });
+
+    loadDatabaseFromFirestore(user.uid, dbRef.current, {
+      includeSelos: true,
+      onProgress: (msg) => {
+        if (!cancelled) {
+          setCloudSync((prev) => ({ ...prev, status: 'loading', message: msg }));
+        }
+      },
+    })
+      .then((res) => {
+        if (cancelled) return;
+        manifestRef.current = res.manifest;
+        if (res.hasRemoteData) {
+          setDb(res.db);
+          setCloudSync({
+            status: 'ok',
+            message: 'Dados sincronizados com o Firebase Firestore.',
+            lastSyncAt: res.manifest.lastSyncAt,
+          });
+        } else {
+          setCloudSync({
+            status: 'idle',
+            message:
+              'Conta conectada. Clique em "Enviar p/ Firestore" ou edite registros para salvar na nuvem.',
+            lastSyncAt: null,
+          });
+        }
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const msg = formatFirestoreErrorMessage(error);
+        setCloudSync({ status: 'error', message: msg, lastSyncAt: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dbReady, user]);
+
+  // Incremental debounced cloud sync for UHs, WC, fios, and SINAPI (never raw PDFs/base64, never Selos bulk)
+  useEffect(() => {
+    if (!dbReady || !user || !user.emailVerified) return;
+    if (cloudLoadedForUidRef.current !== user.uid) return;
+    if (cloudSync.status === 'loading') return;
+
+    const hasAnySmallData =
+      db.morarBemUnits.length > 0 ||
+      db.wcSurveys.length > 0 ||
+      db.wireMeasurements.length > 0 ||
+      manifestRef.current.rootHash !== null;
+    if (!hasAnySmallData) return;
+
+    if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
+    cloudSyncTimerRef.current = window.setTimeout(async () => {
+      if (isSyncingCloudRef.current) return;
+      isSyncingCloudRef.current = true;
+      try {
+        const res = await syncDatabaseDiffToFirestore(
+          user.uid,
+          dbRef.current,
+          manifestRef.current,
+          { includeSelos: false, includeSinapiGlobal: true }
+        );
+        manifestRef.current = res.manifest;
+        if (res.writtenDocs > 0 || res.deletedDocs > 0) {
+          setCloudSync({
+            status: 'ok',
+            message: `Salvo no Firestore: ${res.writtenDocs} atualizado(s), ${res.deletedDocs} removido(s).`,
+            lastSyncAt: res.manifest.lastSyncAt,
+          });
+        }
+      } catch (error) {
+        const msg = formatFirestoreErrorMessage(error);
+        setCloudSync((prev) => ({
+          status: 'error',
+          message: msg,
+          lastSyncAt: prev.lastSyncAt,
+        }));
+      } finally {
+        isSyncingCloudRef.current = false;
+      }
+    }, 2000);
+
+    return () => {
+      if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    db.morarBemUnits,
+    db.wcSurveys,
+    db.wireMeasurements,
+    db.wireFormula,
+    db.tetoPrograma,
+    db.sinapiPorSelo,
+    dbReady,
+    user,
+  ]);
 
   const handleLogin = async () => {
     setIsSigningIn(true);
@@ -172,10 +301,9 @@ export default function App() {
       const res = await googleSignIn();
       if (res) {
         setUser(res.user);
-        setAccessToken(res.accessToken);
         setNeedsAuth(false);
         setOfflineModeAccepted(false);
-        showToast('Google Drive conectado com sucesso.', 'ok');
+        showToast('Conectado ao Firebase Firestore com sucesso.', 'ok');
       }
     } catch {
       setAuthNotice(
@@ -189,58 +317,104 @@ export default function App() {
   const handleLogout = async () => {
     await googleSignOut();
     setUser(null);
-    setAccessToken(null);
+    manifestRef.current = createEmptyManifest();
+    cloudLoadedForUidRef.current = null;
+    setCloudSync({ status: 'idle', message: '', lastSyncAt: null });
     setNeedsAuth(true);
-    showToast('Sessão do Google Drive encerrada.', 'info');
+    showToast('Sessão encerrada. Dados locais permanecem neste dispositivo.', 'info');
   };
 
-  const handleAuthExpired = () => {
-    setAccessToken(null);
-    setUser(null);
-    showToast('Sessão expirada. Entre novamente para sincronizar no Drive.', 'err');
-  };
-
-  const requestDriveUpload = async (
-    name: string,
-    blob: Blob,
-    mimeType: string
-  ) => {
-    if (!accessToken) {
-      showToast('Conecte ao Google Drive primeiro na aba Drive.', 'info');
+  const handlePushFirestore = async (includeSelos: boolean) => {
+    if (!user) {
+      showToast('Entre com sua conta Google primeiro.', 'info');
       return;
     }
-    setPendingDriveUpload({ name, blob, mimeType });
+    if (!user.emailVerified) {
+      showToast('Sua conta Google precisa estar com e-mail verificado para gravar no Firestore.', 'err');
+      return;
+    }
+    if (isSyncingCloudRef.current) return;
+    isSyncingCloudRef.current = true;
+    setCloudSync((prev) => ({
+      ...prev,
+      status: 'saving',
+      message: 'Preparando envio incremental para o Firestore...',
+    }));
+    try {
+      const res = await syncDatabaseDiffToFirestore(
+        user.uid,
+        dbRef.current,
+        manifestRef.current,
+        {
+          includeSelos,
+          includeSinapiGlobal: true,
+          onProgress: (msg) =>
+            setCloudSync((prev) => ({ ...prev, status: 'saving', message: msg })),
+        }
+      );
+      manifestRef.current = res.manifest;
+      const summaryMsg =
+        res.writtenDocs === 0 && res.deletedDocs === 0
+          ? 'Tudo já estava atualizado no Firestore (0 gravações).'
+          : `Firestore atualizado: ${res.writtenDocs} enviado(s), ${res.deletedDocs} removido(s), ${res.skippedDocs} sem alteração.`;
+      setCloudSync({
+        status: 'ok',
+        message: summaryMsg,
+        lastSyncAt: res.manifest.lastSyncAt,
+      });
+      showToast(summaryMsg, 'ok');
+    } catch (error) {
+      const msg = formatFirestoreErrorMessage(error);
+      setCloudSync((prev) => ({
+        status: 'error',
+        message: msg,
+        lastSyncAt: prev.lastSyncAt,
+      }));
+      showToast(msg, 'err');
+    } finally {
+      isSyncingCloudRef.current = false;
+    }
   };
 
-  const confirmDriveUpload = async () => {
-    if (!pendingDriveUpload || !accessToken) return;
-    setUploadingDrive(true);
+  const handlePullFirestore = async (includeSelos: boolean) => {
+    if (!user) {
+      showToast('Entre com sua conta Google primeiro.', 'info');
+      return;
+    }
+    setCloudSync((prev) => ({
+      ...prev,
+      status: 'loading',
+      message: 'Baixando registros do Firestore...',
+    }));
     try {
-      const { folderId, files } = await listAppDriveFiles(accessToken);
-      const existing = files.find((f) => f.name === pendingDriveUpload.name);
-      await uploadOrUpdateFileInDrive(
-        accessToken,
-        folderId,
-        pendingDriveUpload.name,
-        pendingDriveUpload.blob,
-        pendingDriveUpload.mimeType,
-        existing?.id
-      );
-      showToast(
-        `"${pendingDriveUpload.name}" enviado para o Google Drive.`,
-        'ok'
-      );
-    } catch (err) {
-      if ((err as Error & { status?: number }).status === 401) {
-        handleAuthExpired();
+      const res = await loadDatabaseFromFirestore(user.uid, dbRef.current, {
+        includeSelos,
+        onProgress: (msg) =>
+          setCloudSync((prev) => ({ ...prev, status: 'loading', message: msg })),
+      });
+      manifestRef.current = res.manifest;
+      if (res.hasRemoteData) {
+        setDb(res.db);
+        const msg = 'Dados baixados do Firebase Firestore com sucesso.';
+        setCloudSync({
+          status: 'ok',
+          message: msg,
+          lastSyncAt: res.manifest.lastSyncAt,
+        });
+        showToast(msg, 'ok');
+      } else {
+        const msg = 'Nenhum dado encontrado ainda na nuvem para esta conta.';
+        setCloudSync({ status: 'idle', message: msg, lastSyncAt: null });
+        showToast(msg, 'info');
       }
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao enviar arquivo ao Drive.',
-        'err'
-      );
-    } finally {
-      setUploadingDrive(false);
-      setPendingDriveUpload(null);
+    } catch (error) {
+      const msg = formatFirestoreErrorMessage(error);
+      setCloudSync((prev) => ({
+        status: 'error',
+        message: msg,
+        lastSyncAt: prev.lastSyncAt,
+      }));
+      showToast(msg, 'err');
     }
   };
 
@@ -326,7 +500,7 @@ export default function App() {
         <div className="text-center">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-blue-900 border-t-transparent" />
           <p className="mt-3 text-sm font-medium text-slate-600">
-            Carregando Selos Integrado...
+            Carregando Análise Serviços OS...
           </p>
         </div>
       </div>
@@ -354,8 +528,8 @@ export default function App() {
         {/* Desktop Sidebar */}
         <aside className="no-print hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
           <div className="flex h-16 items-center border-b border-slate-200 px-5">
-            <span className="font-display text-lg font-bold tracking-tight text-blue-950 whitespace-nowrap">
-              Selos Integrado
+            <span className="font-display text-base font-bold leading-tight tracking-tight text-blue-950">
+              Análise Serviços OS
             </span>
           </div>
 
@@ -396,7 +570,7 @@ export default function App() {
           <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-sm sm:h-16 sm:px-6">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <span className="font-display font-bold text-blue-950 lg:hidden whitespace-nowrap shrink-0">
-                SelosPE
+                Análise OS
               </span>
               <span className="text-slate-300 lg:hidden">/</span>
               <span className="truncate font-medium text-slate-800">
@@ -423,7 +597,7 @@ export default function App() {
               >
                 <Cloud className="h-4 w-4 text-blue-900" />
                 <span className="hidden sm:inline">
-                  {accessToken ? 'Drive conectado' : 'Conectar Drive'}
+                  {user ? 'Firestore ativo' : 'Conectar Nuvem'}
                 </span>
               </button>
             </div>
@@ -435,7 +609,7 @@ export default function App() {
               <DashboardView
                 db={db}
                 onNavigate={setRoute}
-                isDriveConnected={Boolean(accessToken)}
+                isCloudConnected={Boolean(user)}
                 onChangeTetoPrograma={(novoTeto) => {
                   setDb((prev) => ({
                     ...prev,
@@ -443,7 +617,12 @@ export default function App() {
                     lastModified: new Date().toISOString(),
                   }));
                 }}
-                onBatchImport={({ selosRecords, morarBemUnits, sinapiBanco }) => {
+                onBatchImport={({
+                  selosRecords,
+                  morarBemUnits,
+                  sinapiBanco,
+                  sinapiPorSelo,
+                }) => {
                   setDb((prev) => ({
                     ...prev,
                     selosRecords:
@@ -452,9 +631,10 @@ export default function App() {
                         : prev.selosRecords,
                     morarBemUnits:
                       morarBemUnits.length > 0
-                        ? [...morarBemUnits, ...prev.morarBemUnits]
+                        ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
                         : prev.morarBemUnits,
                     sinapiBanco,
+                    sinapiPorSelo,
                     lastModified: new Date().toISOString(),
                   }));
                 }}
@@ -491,8 +671,18 @@ export default function App() {
                   );
                 }}
                 onOpenWc={() => setRoute('wc')}
-                onUploadBlobToDrive={requestDriveUpload}
-                isDriveConnected={Boolean(accessToken)}
+                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+                  updateDb({ morarBemUnits })
+                }
+                onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
+                  updateDb({ selosRecords })
+                }
+                onUpdateSinapiPorSelo={(
+                  sinapiPorSelo: Record<
+                    string,
+                    Record<string, SinapiPriceEntry>
+                  >
+                ) => updateDb({ sinapiPorSelo })}
                 onToast={showToast}
               />
             )}
@@ -502,8 +692,6 @@ export default function App() {
                 onChange={(selosRecords: SelosRecord[]) =>
                   updateDb({ selosRecords })
                 }
-                onUploadBlobToDrive={requestDriveUpload}
-                isDriveConnected={Boolean(accessToken)}
                 onToast={showToast}
               />
             )}
@@ -511,12 +699,19 @@ export default function App() {
               <MorarBemView
                 units={db.morarBemUnits}
                 sinapiBanco={db.sinapiBanco}
+                sinapiPorSelo={db.sinapiPorSelo}
                 onChangeUnits={(morarBemUnits: MorarBemUnit[]) =>
                   updateDb({ morarBemUnits })
                 }
                 onUpdateSinapi={(
                   sinapiBanco: Record<string, SinapiPriceEntry>
                 ) => updateDb({ sinapiBanco })}
+                onUpdateSinapiPorSelo={(
+                  sinapiPorSelo: Record<
+                    string,
+                    Record<string, SinapiPriceEntry>
+                  >
+                ) => updateDb({ sinapiPorSelo })}
                 onSendToWireCalc={(u) => {
                   setActiveWireUnitId(u.id);
                   setRoute('fios');
@@ -526,8 +721,6 @@ export default function App() {
                   );
                 }}
                 onLinkToSelos={handleLinkUnitToSelos}
-                onUploadBlobToDrive={requestDriveUpload}
-                isDriveConnected={Boolean(accessToken)}
                 onToast={showToast}
               />
             )}
@@ -543,6 +736,9 @@ export default function App() {
                 onChangeHistory={(wireMeasurements: WireMeasurement[]) =>
                   updateDb({ wireMeasurements })
                 }
+                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+                  updateDb({ morarBemUnits })
+                }
                 onToast={showToast}
               />
             )}
@@ -552,6 +748,9 @@ export default function App() {
                 morarBemUnits={db.morarBemUnits}
                 onChange={(wcSurveys: WcSurveyRecord[]) =>
                   updateDb({ wcSurveys })
+                }
+                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+                  updateDb({ morarBemUnits })
                 }
                 onToast={showToast}
               />
@@ -563,11 +762,12 @@ export default function App() {
               <SyncView
                 db={db}
                 user={user}
-                accessToken={accessToken}
+                cloudSync={cloudSync}
                 onSignIn={handleLogin}
                 onSignOut={handleLogout}
+                onPushFirestore={handlePushFirestore}
+                onPullFirestore={handlePullFirestore}
                 onReplaceDb={(next) => setDb(next)}
-                onAuthExpired={handleAuthExpired}
                 onToast={showToast}
               />
             )}
@@ -633,16 +833,6 @@ export default function App() {
       )}
 
       <OfflineIndicator />
-
-      <ConfirmModal
-        open={Boolean(pendingDriveUpload)}
-        title="Enviar arquivo para o Google Drive?"
-        description={`O arquivo "${pendingDriveUpload?.name ?? ''}" será salvo (ou atualizado se já existir) na pasta "Selos Integrado — Backup & Relatorios" do seu Google Drive.`}
-        confirmLabel="Enviar ao Drive"
-        busy={uploadingDrive}
-        onConfirm={confirmDriveUpload}
-        onCancel={() => setPendingDriveUpload(null)}
-      />
     </div>
   );
 }

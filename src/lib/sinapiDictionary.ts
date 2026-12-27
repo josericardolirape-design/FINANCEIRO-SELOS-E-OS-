@@ -1,6 +1,11 @@
-import type { RoomEnvironment, SinapiPriceEntry, WcChecklistState } from '../types';
+import type {
+  MorarBemUnit,
+  RoomEnvironment,
+  SinapiPriceEntry,
+  WcChecklistState,
+} from '../types';
 
-export const TETO_ORCAMENTO_MORAR_BEM = 16000.0;
+export const TETO_ORCAMENTO_MORAR_BEM = 16200.0;
 
 export const DICIONARIO_SINAPI_PE: Record<
   string,
@@ -450,6 +455,22 @@ export function criarAmbientesPadraoUh(): RoomEnvironment[] {
   });
 }
 
+export type WcStatusBinario = 'conforme' | 'ausente';
+
+export function classificarStatusWcBinario(
+  status?: string | null
+): WcStatusBinario {
+  if (
+    status === 'existente_com_reforma' ||
+    status === 'atendido_complemento' ||
+    status === 'concluido' ||
+    status === 'conforme'
+  ) {
+    return 'conforme';
+  }
+  return 'ausente';
+}
+
 export const WC_CHECKLIST_ITEMS: Array<{
   key: keyof WcChecklistState;
   label: string;
@@ -485,4 +506,102 @@ export function criarChecklistWcVazio(): WcChecklistState {
     portaWc60: false,
     circuitoEletrico4mm: false,
   };
+}
+
+/**
+ * Normaliza o identificador do Selo para ser usado como chave do banco SINAPI por Selo.
+ * Ex: "QA" -> "A", "Selo A" -> "A", "QD B" -> "B", "C" -> "C".
+ */
+export function normalizarChaveSelo(raw: string): string {
+  const s = String(raw || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\b(SELO|QUADRA|QD)\b/g, '')
+    .replace(/[^A-Z0-9]/g, '')
+    .trim();
+  if (!s) return 'GERAL';
+  return s.replace(/^Q(?=[A-Z0-9])/, '') || s;
+}
+
+/**
+ * Cada CPF tem seu Selo: busca o Selo correspondente ao CPF já cadastrado nas UHs.
+ */
+export function resolverSeloPorCpf(
+  units: MorarBemUnit[],
+  cpf: string
+): string {
+  const digits = String(cpf || '').replace(/\D/g, '');
+  if (digits.length !== 11) return '';
+  const found = units.find((u) => u.cabecalho.cpfLimpo === digits);
+  return found ? normalizarChaveSelo(found.cabecalho.selo || found.cabecalho.quadra) : '';
+}
+
+/**
+ * Retorna um dicionário SINAPI escopado para o Selo informado:
+ * os preços unitários definidos para AQUELE Selo têm prioridade absoluta
+ * sobre a tabela de referência global, mesmo quando a descrição é idêntica.
+ */
+export function obterBancoSinapiPorSelo(
+  sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>> | undefined,
+  sinapiGlobal: Record<string, SinapiPriceEntry>,
+  seloRaw: string
+): Record<string, SinapiPriceEntry> {
+  const key = normalizarChaveSelo(seloRaw);
+  const bucket = sinapiPorSelo?.[key];
+  if (!bucket || Object.keys(bucket).length === 0) {
+    return sinapiGlobal;
+  }
+  return {
+    ...sinapiGlobal,
+    ...bucket,
+  };
+}
+
+/**
+ * Busca o preço unitário de um código SINAPI respeitando exclusivamente o Selo correspondente.
+ */
+export function obterPrecoSinapiPorSelo(
+  sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>> | undefined,
+  sinapiGlobal: Record<string, SinapiPriceEntry>,
+  seloRaw: string,
+  codigo: string,
+  fallback = 0
+): number {
+  const key = normalizarChaveSelo(seloRaw);
+  const seloPrice = sinapiPorSelo?.[key]?.[codigo]?.precoUnitario;
+  if (typeof seloPrice === 'number' && seloPrice > 0) return seloPrice;
+  const globalPrice = sinapiGlobal?.[codigo]?.precoUnitario;
+  if (typeof globalPrice === 'number' && globalPrice > 0) return globalPrice;
+  return fallback;
+}
+
+/**
+ * Mescla novos preços extraídos de um laudo apenas no bucket do Selo correspondente,
+ * preservando intactos os preços unitários de outros Selos.
+ */
+export function mesclarPrecosNoBancoPorSelo(
+  sinapiPorSeloAtual: Record<string, Record<string, SinapiPriceEntry>> | undefined,
+  seloRaw: string,
+  novosPrecos: SinapiPriceEntry[]
+): Record<string, Record<string, SinapiPriceEntry>> {
+  const key = normalizarChaveSelo(seloRaw);
+  const next: Record<string, Record<string, SinapiPriceEntry>> = {
+    ...(sinapiPorSeloAtual || {}),
+  };
+  const bucket: Record<string, SinapiPriceEntry> = { ...(next[key] || {}) };
+
+  for (const p of novosPrecos) {
+    if (!p.codigo || p.codigo === '-' || p.precoUnitario <= 0) continue;
+    const prev = bucket[p.codigo];
+    bucket[p.codigo] = {
+      ...p,
+      selo: key,
+      ocorrencias: (prev?.ocorrencias || 0) + 1,
+      laudos: Array.from(new Set([...(prev?.laudos || []), ...p.laudos])),
+    };
+  }
+
+  next[key] = bucket;
+  return next;
 }

@@ -3,10 +3,331 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
   RoomEnvironment,
+  ServiceItem,
   WireFormulaParams,
   WireMeasurement,
 } from '../types';
 import { uid } from './db';
+
+export interface InitialWireQuantities {
+  origem: 'laudo' | 'planilha' | 'nenhum';
+  origemLabel: string;
+  arquivo?: string;
+  m15: number;
+  m25: number;
+  m40: number;
+  totalM: number;
+  unit15: number;
+  unit25: number;
+  unit40: number;
+  custo15: number;
+  custo25: number;
+  custo40: number;
+  custoTotal: number;
+  remocaoM: number;
+  eletrodutoM: number;
+}
+
+/**
+ * Detecta se os ambientes da UH ainda são os 6 cômodos padrão fixos
+ * gerados antes da leitura automática das áreas do PDF (total 40,40 m²).
+ */
+export function ehCroquiPadrao(ambientes: RoomEnvironment[]): boolean {
+  if (!ambientes || ambientes.length !== 6) return false;
+  const areaTotal = ambientes.reduce((acc, a) => acc + a.largura * a.comprimento, 0);
+  const temSala = ambientes.some(
+    (a) =>
+      a.nome.toUpperCase().includes('SALA DE ESTAR') &&
+      Math.abs(a.largura * a.comprimento - 11.2) <= 0.05
+  );
+  const temWcPadrao = ambientes.some(
+    (a) =>
+      a.ehBanheiro &&
+      Math.abs(a.largura - 1.4) <= 0.02 &&
+      Math.abs(a.comprimento - 2.0) <= 0.02
+  );
+  return Math.abs(areaTotal - 40.4) <= 0.2 && temSala && temWcPadrao;
+}
+
+function classificarCaboPorCodigoOuDesc(
+  codigo: string,
+  descricao: string
+): '15' | '25' | '40' | 'remocao' | 'eletroduto' | null {
+  const cod = String(codigo || '').trim().toUpperCase();
+  const desc = String(descricao || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  if (cod === '104792' || (desc.includes('REMOCAO') && desc.includes('CABO'))) {
+    return 'remocao';
+  }
+  if (cod === '91834' || desc.includes('ELETRODUTO')) {
+    return 'eletroduto';
+  }
+
+  // Ignora serviços de remoção, ponto paramétrico ou luminária
+  if (desc.includes('REMOCAO') || desc.includes('COMPOSICAO PARAMETRICA')) {
+    return null;
+  }
+
+  if (cod === '91924' || cod === '91925') return '15';
+  if (cod === '91926') return '25';
+  if (['91927', '91928', '91929', '91930', '91932'].includes(cod)) return '40';
+
+  if (desc.includes('CABO') || desc.includes('FIO')) {
+    if (/\b1[.,]5\s*MM/.test(desc)) return '15';
+    if (/\b2[.,]5\s*MM/.test(desc)) return '25';
+    if (/\b(?:4[.,]0|6[.,]0|4|6)\s*MM/.test(desc)) return '40';
+  }
+
+  return null;
+}
+
+/**
+ * Extrai os quantitativos iniciais de cabos elétricos diretamente dos itens
+ * já lidos do laudo PDF da UH (Morar Bem PE).
+ */
+export function extrairQuantitativoFiosDosItens(
+  itens: ServiceItem[],
+  params: WireFormulaParams,
+  nomeArquivo?: string
+): InitialWireQuantities {
+  let m15 = 0;
+  let m25 = 0;
+  let m40 = 0;
+  let custo15 = 0;
+  let custo25 = 0;
+  let custo40 = 0;
+  let unit15 = params.precoMetro15;
+  let unit25 = params.precoMetro25;
+  let unit40 = params.precoMetro40;
+  let remocaoM = 0;
+  let eletrodutoM = 0;
+
+  for (const it of itens) {
+    const tipo = classificarCaboPorCodigoOuDesc(it.codigoSinapi, it.descricao);
+    if (tipo === '15') {
+      m15 += it.quantidade;
+      custo15 += it.valorTotal;
+      if (it.valorUnitario > 0) unit15 = it.valorUnitario;
+    } else if (tipo === '25') {
+      m25 += it.quantidade;
+      custo25 += it.valorTotal;
+      if (it.valorUnitario > 0) unit25 = it.valorUnitario;
+    } else if (tipo === '40') {
+      m40 += it.quantidade;
+      custo40 += it.valorTotal;
+      if (it.valorUnitario > 0) unit40 = it.valorUnitario;
+    } else if (tipo === 'remocao') {
+      remocaoM += it.quantidade;
+    } else if (tipo === 'eletroduto') {
+      eletrodutoM += it.quantidade;
+    }
+  }
+
+  const totalM = Number((m15 + m25 + m40).toFixed(2));
+  const custoTotal = Number((custo15 + custo25 + custo40).toFixed(2));
+  const encontrou = totalM > 0;
+
+  return {
+    origem: encontrou ? 'laudo' : 'nenhum',
+    origemLabel: encontrou
+      ? `Extraído do Laudo PDF${nomeArquivo ? ` (${nomeArquivo})` : ''}`
+      : 'Nenhum cabo elétrico identificado no laudo desta UH',
+    arquivo: nomeArquivo,
+    m15: Number(m15.toFixed(2)),
+    m25: Number(m25.toFixed(2)),
+    m40: Number(m40.toFixed(2)),
+    totalM,
+    unit15: Number(unit15.toFixed(2)),
+    unit25: Number(unit25.toFixed(2)),
+    unit40: Number(unit40.toFixed(2)),
+    custo15: Number(custo15.toFixed(2)),
+    custo25: Number(custo25.toFixed(2)),
+    custo40: Number(custo40.toFixed(2)),
+    custoTotal,
+    remocaoM: Number(remocaoM.toFixed(2)),
+    eletrodutoM: Number(eletrodutoM.toFixed(2)),
+  };
+}
+
+function parseNumeroPlanilha(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val === null || val === undefined) return 0;
+  let s = String(val)
+    .replace(/R\$/gi, '')
+    .replace(/\b(?:M²|M2|M³|M3|UN|UND|M)\b/gi, '')
+    .replace(/\s+/g, '')
+    .trim();
+  if (!s || s === '-' || s === '--') return 0;
+  if (s.includes(',') && s.includes('.')) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (s.includes(',')) {
+    s = s.replace(',', '.');
+  }
+  const n = Number.parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Lê os quantitativos iniciais de cabos (1,5 / 2,5 / 4,0-6,0 mm²) de uma planilha
+ * Excel/CSV (.xlsx, .xls, .csv) — compatível com OTIMIZADOR_*.xlsx, laudos individuais
+ * (ex.: QAC_UO2_LE_...xlsx) e planilhas orçamentárias com múltiplas abas.
+ */
+export async function importarQuantitativoFiosPlanilha(
+  file: File,
+  params: WireFormulaParams
+): Promise<InitialWireQuantities> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+
+  // Priorizar aba LAUDO_ORIGINAL se existir (evita ler BANCO_SERVICOS como itens da obra)
+  const orderedSheets = [...wb.SheetNames].sort((a, b) => {
+    const score = (n: string) => {
+      const u = n.toUpperCase();
+      if (u.includes('LAUDO_ORIGINAL') || u.includes('ORCAMENTO')) return 0;
+      if (u.includes('COMPLEMENTO')) return 1;
+      if (u.includes('BANCO') || u.includes('MEMORIA')) return 9;
+      return 2;
+    };
+    return score(a) - score(b);
+  });
+
+  let m15 = 0;
+  let m25 = 0;
+  let m40 = 0;
+  let custo15 = 0;
+  let custo25 = 0;
+  let custo40 = 0;
+  let unit15 = params.precoMetro15;
+  let unit25 = params.precoMetro25;
+  let unit40 = params.precoMetro40;
+  let remocaoM = 0;
+  let eletrodutoM = 0;
+
+  for (const sheetName of orderedSheets) {
+    const upperName = sheetName.toUpperCase();
+    if (upperName.includes('BANCO_PRECO') || upperName.includes('BANCO_SERVICO')) {
+      continue;
+    }
+
+    const ws = wb.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (rows.length === 0) continue;
+
+    // Detectar colunas de código, descrição, quantidade, unitário e total
+    let colCod = -1;
+    let colDesc = -1;
+    let colQtd = -1;
+    let colUnit = -1;
+    let colTot = -1;
+    let startRow = 0;
+
+    for (let r = 0; r < Math.min(30, rows.length); r++) {
+      const normRow = (rows[r] || []).map((c) =>
+        String(c || '')
+          .normalize('NFKD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim()
+      );
+      const foundCod = normRow.findIndex((c) => c.includes('sinapi') || c.includes('codigo') || c === 'cod' || c === 'cod.');
+      const foundDesc = normRow.findIndex((c) => c.includes('descri') || c.includes('servico') || c.includes('discrimin'));
+      const foundQtd = normRow.findIndex((c) => c.includes('qtd') || c.includes('quant'));
+      if ((foundCod >= 0 || foundDesc >= 0) && foundQtd >= 0) {
+        colCod = foundCod;
+        colDesc = foundDesc;
+        colQtd = foundQtd;
+        colUnit = normRow.findIndex((c) => c.includes('unit'));
+        colTot = normRow.findIndex((c) => c.includes('total'));
+        startRow = r + 1;
+        break;
+      }
+    }
+
+    for (let r = startRow; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const rowText = row.map((c) => String(c ?? '')).join(' ');
+      if (!rowText.trim()) continue;
+
+      const codCell = colCod >= 0 ? String(row[colCod] ?? '').trim() : '';
+      const descCell = colDesc >= 0 ? String(row[colDesc] ?? '').trim() : rowText;
+      const codMatch = (codCell || rowText).match(/\b(91924|91925|91926|91927|91928|91929|91930|91932|104792|91834)\b/);
+      const tipo = classificarCaboPorCodigoOuDesc(
+        codMatch?.[1] || codCell,
+        descCell
+      );
+      if (!tipo) continue;
+
+      let qtd = colQtd >= 0 ? parseNumeroPlanilha(row[colQtd]) : 0;
+      let unit = colUnit >= 0 ? parseNumeroPlanilha(row[colUnit]) : 0;
+      let tot = colTot >= 0 ? parseNumeroPlanilha(row[colTot]) : 0;
+
+      // Fallback se não achou cabeçalho de coluna
+      if (qtd <= 0 && colQtd < 0) {
+        const nums = row
+          .map((c) => parseNumeroPlanilha(c))
+          .filter((n) => n > 0 && n < 5000);
+        if (nums.length > 0) qtd = nums[0];
+        if (nums.length >= 2) unit = nums[1];
+        if (nums.length >= 3) tot = nums[2];
+      }
+      if (qtd <= 0 || qtd > 5000) continue;
+      if (tot <= 0 && unit > 0) tot = Number((qtd * unit).toFixed(2));
+
+      if (tipo === '15') {
+        m15 += qtd;
+        custo15 += tot;
+        if (unit > 0) unit15 = unit;
+      } else if (tipo === '25') {
+        m25 += qtd;
+        custo25 += tot;
+        if (unit > 0) unit25 = unit;
+      } else if (tipo === '40') {
+        m40 += qtd;
+        custo40 += tot;
+        if (unit > 0) unit40 = unit;
+      } else if (tipo === 'remocao') {
+        remocaoM += qtd;
+      } else if (tipo === 'eletroduto') {
+        eletrodutoM += qtd;
+      }
+    }
+
+    // Se já encontrou cabos na primeira aba prioritária, não soma abas secundárias para evitar duplicação
+    if (m15 + m25 + m40 > 0) break;
+  }
+
+  if (custo15 === 0 && m15 > 0) custo15 = m15 * unit15;
+  if (custo25 === 0 && m25 > 0) custo25 = m25 * unit25;
+  if (custo40 === 0 && m40 > 0) custo40 = m40 * unit40;
+
+  const totalM = Number((m15 + m25 + m40).toFixed(2));
+  const custoTotal = Number((custo15 + custo25 + custo40).toFixed(2));
+
+  return {
+    origem: totalM > 0 ? 'planilha' : 'nenhum',
+    origemLabel:
+      totalM > 0
+        ? `Importado da planilha: ${file.name}`
+        : `Nenhum cabo 1,5/2,5/4,0 mm² encontrado em ${file.name}`,
+    arquivo: file.name,
+    m15: Number(m15.toFixed(2)),
+    m25: Number(m25.toFixed(2)),
+    m40: Number(m40.toFixed(2)),
+    totalM,
+    unit15: Number(unit15.toFixed(2)),
+    unit25: Number(unit25.toFixed(2)),
+    unit40: Number(unit40.toFixed(2)),
+    custo15: Number(custo15.toFixed(2)),
+    custo25: Number(custo25.toFixed(2)),
+    custo40: Number(custo40.toFixed(2)),
+    custoTotal,
+    remocaoM: Number(remocaoM.toFixed(2)),
+    eletrodutoM: Number(eletrodutoM.toFixed(2)),
+  };
+}
 
 export interface WireCalculationResult {
   // Teórico (antes da calibração histórica)

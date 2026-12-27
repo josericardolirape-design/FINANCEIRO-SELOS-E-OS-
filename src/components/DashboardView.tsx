@@ -27,16 +27,18 @@ import {
 } from '../lib/fileCollector';
 import { importarPlanilhaSelos } from '../lib/selosEngine';
 import { processarLaudoPdf } from '../lib/morarBemEngine';
+import { mesclarPrecosNoBancoPorSelo } from '../lib/sinapiDictionary';
 
 interface DashboardViewProps {
   db: AppDatabase;
   onNavigate: (route: AppRoute) => void;
-  isDriveConnected: boolean;
+  isCloudConnected: boolean;
   onChangeTetoPrograma: (novoTeto: number) => void;
   onBatchImport: (payload: {
     selosRecords: SelosRecord[];
     morarBemUnits: MorarBemUnit[];
     sinapiBanco: Record<string, SinapiPriceEntry>;
+    sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>>;
   }) => void;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
@@ -44,16 +46,16 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   db,
   onNavigate,
-  isDriveConnected,
+  isCloudConnected,
   onChangeTetoPrograma,
   onToast,
   onBatchImport,
 }) => {
   const [tetoInput, setTetoInput] = React.useState<string>(
-    String(db.tetoPrograma || 16000)
+    String(db.tetoPrograma || 16200)
   );
   React.useEffect(() => {
-    setTetoInput(String(db.tetoPrograma || 16000));
+    setTetoInput(String(db.tetoPrograma || 16200));
   }, [db.tetoPrograma]);
   const mixedFileRef = React.useRef<HTMLInputElement>(null);
   const mixedFolderRef = React.useRef<HTMLInputElement>(null);
@@ -75,6 +77,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const newSelos: SelosRecord[] = [];
     const newUnits: MorarBemUnit[] = [];
     const nextBanco: Record<string, SinapiPriceEntry> = { ...db.sinapiBanco };
+    let nextPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
+      ...(db.sinapiPorSelo || {}),
+    };
     let okExcel = 0;
     let okPdf = 0;
     let failCount = 0;
@@ -100,10 +105,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         done += 1;
         setBatchProgress(`PDF ${done}/${total}: ${f.name}`);
         try {
-          const { unit, novosPrecos } = await processarLaudoPdf(f, nextBanco);
+          const { unit, seloChave, novosPrecos } = await processarLaudoPdf(
+            f,
+            nextBanco,
+            nextPorSelo
+          );
           newUnits.push(unit);
+          nextPorSelo = mesclarPrecosNoBancoPorSelo(
+            nextPorSelo,
+            seloChave,
+            novosPrecos
+          );
           novosPrecos.forEach((p) => {
-            nextBanco[p.codigo] = p;
+            if (!nextBanco[p.codigo]) {
+              nextBanco[p.codigo] = { ...p, selo: undefined };
+            }
           });
           okPdf += 1;
         } catch {
@@ -116,6 +132,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           selosRecords: newSelos,
           morarBemUnits: newUnits,
           sinapiBanco: nextBanco,
+          sinapiPorSelo: nextPorSelo,
         });
         const parts: string[] = [];
         if (okExcel > 0) parts.push(`${okExcel} planilha(s) (${newSelos.length} reg.)`);
@@ -218,7 +235,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:self-auto"
         >
           <Cloud className="h-4 w-4 text-blue-900" />
-          <span>{isDriveConnected ? 'Sincronizar Drive' : 'Conectar Drive'}</span>
+          <span>{isCloudConnected ? 'Nuvem Firestore' : 'Conectar Firestore'}</span>
         </button>
       </div>
 
@@ -493,7 +510,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Otimizador Morar Bem PE
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Extração de laudos PDF, trava de teto R$ 16.000,00, complementos
+              Extração de laudos PDF, trava de teto R$ 16.200,00, complementos
               SINAPI, memória de cálculo e croqui SVG editável.
             </p>
           </div>
@@ -583,16 +600,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
             <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Offline, Drive & Publicação
+              Offline, Firestore & Backup
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Backup automático no navegador, sincronização de arquivos no Google
-              Drive e guia rápido Git + Vercel para celular.
+              Cache offline no navegador, sincronização incremental por documento no
+              Firebase Firestore (sem Drive) e backup manual JSON.
             </p>
           </div>
           <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
-            {isDriveConnected
-              ? 'Google Drive conectado nesta sessão'
+            {isCloudConnected
+              ? 'Firebase Firestore conectado nesta sessão'
               : 'Armazenamento local ativo'}
           </p>
         </button>

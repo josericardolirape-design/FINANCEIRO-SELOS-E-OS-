@@ -1,14 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Calculator,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   FileText,
   Plus,
   RotateCcw,
   Trash2,
   SlidersHorizontal,
   FlaskConical,
+  AlertTriangle,
+  FolderUp,
+  X,
 } from 'lucide-react';
 import {
   BarChart,
@@ -34,10 +38,22 @@ import { DEFAULT_WIRE_FORMULA, formatCurrencyBRL, uid } from '../lib/db';
 import {
   analisarCalibracaoHistorica,
   calcularFiosPorCroqui,
+  ehCroquiPadrao,
   exportarRelatorioFiosExcel,
   exportarRelatorioFiosPdf,
+  extrairQuantitativoFiosDosItens,
   gerarExemplosCalibracaoFios,
+  importarQuantitativoFiosPlanilha,
+  type InitialWireQuantities,
 } from '../lib/wireEngine';
+import {
+  formatarSeloUhCodigo,
+  parseNomeArquivoLaudo,
+} from '../lib/morarBemEngine';
+import {
+  FOLDER_INPUT_ATTRS,
+  isExcelOrCsvFile,
+} from '../lib/fileCollector';
 import { ConfirmModal } from './ConfirmModal';
 
 interface WireCalculatorViewProps {
@@ -47,6 +63,7 @@ interface WireCalculatorViewProps {
   history: WireMeasurement[];
   onChangeFormula: (next: WireFormulaParams) => void;
   onChangeHistory: (next: WireMeasurement[]) => void;
+  onUpdateUnits?: (next: MorarBemUnit[]) => void;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
@@ -57,6 +74,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
   history,
   onChangeFormula,
   onChangeHistory,
+  onUpdateUnits,
   onToast,
 }) => {
   const [selectedUnitId, setSelectedUnitId] = useState<string>(
@@ -84,6 +102,20 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
     observacao: '',
   });
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingPlanilhas, setImportingPlanilhas] = useState(false);
+  const [importProgress, setImportProgress] = useState('');
+  const [importedPlanilha, setImportedPlanilha] =
+    useState<InitialWireQuantities | null>(null);
+
+  const getSeloUhDisplay = (u: MorarBemUnit): string =>
+    formatarSeloUhCodigo(
+      u.cabecalho.selo || u.cabecalho.quadra,
+      u.cabecalho.unidadeHabitacional,
+      u.nomeArquivoPdf
+    );
+
   const selectedUnit = useMemo(
     () =>
       selectedUnitId !== 'manual'
@@ -94,10 +126,205 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
 
   const activeRooms = selectedUnit ? selectedUnit.ambientes : manualRooms;
 
+  const isDefaultCroqui = useMemo(
+    () => Boolean(selectedUnit) && ehCroquiPadrao(activeRooms),
+    [selectedUnit, activeRooms]
+  );
+
   const calc = useMemo(
     () => calcularFiosPorCroqui(activeRooms, formula),
     [activeRooms, formula]
   );
+
+  const inicialFromLaudo = useMemo(
+    () =>
+      selectedUnit
+        ? extrairQuantitativoFiosDosItens(
+            selectedUnit.itens,
+            formula,
+            selectedUnit.nomeArquivoPdf
+          )
+        : null,
+    [selectedUnit, formula]
+  );
+
+  const inicialFromPersistedPlanilha: InitialWireQuantities | null = useMemo(() => {
+    const fp = selectedUnit?.fiosPlanilha;
+    if (!fp || fp.totalM <= 0) return null;
+    return {
+      origem: 'planilha',
+      origemLabel: `Planilha Excel vinculada (${fp.arquivo})`,
+      arquivo: fp.arquivo,
+      m15: fp.m15,
+      m25: fp.m25,
+      m40: fp.m40,
+      totalM: fp.totalM,
+      unit15: fp.unit15,
+      unit25: fp.unit25,
+      unit40: fp.unit40,
+      custo15: fp.custo15,
+      custo25: fp.custo25,
+      custo40: fp.custo40,
+      custoTotal: fp.custoTotal,
+      remocaoM: fp.remocaoM,
+      eletrodutoM: fp.eletrodutoM,
+    };
+  }, [selectedUnit]);
+
+  const inicialAtivo: InitialWireQuantities | null = useMemo(() => {
+    if (importedPlanilha && importedPlanilha.origem === 'planilha') {
+      return importedPlanilha;
+    }
+    if (inicialFromPersistedPlanilha) {
+      return inicialFromPersistedPlanilha;
+    }
+    if (inicialFromLaudo && inicialFromLaudo.origem === 'laudo') {
+      return inicialFromLaudo;
+    }
+    return null;
+  }, [importedPlanilha, inicialFromPersistedPlanilha, inicialFromLaudo]);
+
+  const comparativoData = useMemo(() => {
+    if (!inicialAtivo) return [];
+    return [
+      {
+        name: '1,5 mm²',
+        Inicial: Number(inicialAtivo.m15.toFixed(1)),
+        Teorico: Number(calc.teorico15.toFixed(1)),
+        Calibrado: Number(calc.calibrado15.toFixed(1)),
+      },
+      {
+        name: '2,5 mm²',
+        Inicial: Number(inicialAtivo.m25.toFixed(1)),
+        Teorico: Number(calc.teorico25.toFixed(1)),
+        Calibrado: Number(calc.calibrado25.toFixed(1)),
+      },
+      {
+        name: '4,0/6,0 mm²',
+        Inicial: Number(inicialAtivo.m40.toFixed(1)),
+        Teorico: Number(calc.teorico40.toFixed(1)),
+        Calibrado: Number(calc.calibrado40.toFixed(1)),
+      },
+      {
+        name: 'TOTAL',
+        Inicial: Number(inicialAtivo.totalM.toFixed(1)),
+        Teorico: Number(calc.teoricoTotal.toFixed(1)),
+        Calibrado: Number(calc.calibradoTotal.toFixed(1)),
+      },
+    ];
+  }, [inicialAtivo, calc]);
+
+  const handleImportPlanilhaFios = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const rawFiles = Array.from(e.target.files || []);
+    e.target.value = '';
+    const files = rawFiles.filter(isExcelOrCsvFile);
+    if (files.length === 0) {
+      onToast('Nenhuma planilha Excel/CSV válida selecionada.', 'info');
+      return;
+    }
+
+    setImportingPlanilhas(true);
+    let matchedCount = 0;
+    let foundWireCount = 0;
+    let failedCount = 0;
+    let lastFoundRes: InitialWireQuantities | null = null;
+    const nextUnits = units.map((u) => ({ ...u }));
+    let unitsChanged = false;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setImportProgress(`Lendo ${i + 1}/${files.length}...`);
+        try {
+          const res = await importarQuantitativoFiosPlanilha(file, formula);
+          if (res.origem !== 'planilha' || res.totalM <= 0) continue;
+          foundWireCount += 1;
+          lastFoundRes = res;
+
+          const parsed = parseNomeArquivoLaudo(file.name);
+          const idx = nextUnits.findIndex((u) => {
+            if (parsed.cpfLimpo && u.cabecalho.cpfLimpo === parsed.cpfLimpo) {
+              return true;
+            }
+            if (
+              parsed.matchedPattern &&
+              parsed.seloUh &&
+              getSeloUhDisplay(u).toUpperCase() === parsed.seloUh.toUpperCase()
+            ) {
+              return true;
+            }
+            return false;
+          });
+
+          const payload = {
+            m15: res.m15,
+            m25: res.m25,
+            m40: res.m40,
+            totalM: res.totalM,
+            custoTotal: res.custoTotal,
+            unit15: res.unit15,
+            unit25: res.unit25,
+            unit40: res.unit40,
+            custo15: res.custo15,
+            custo25: res.custo25,
+            custo40: res.custo40,
+            remocaoM: res.remocaoM,
+            eletrodutoM: res.eletrodutoM,
+            arquivo: file.name,
+            updatedAt: new Date().toISOString(),
+          };
+
+          if (idx >= 0) {
+            nextUnits[idx] = { ...nextUnits[idx], fiosPlanilha: payload };
+            matchedCount += 1;
+            unitsChanged = true;
+          } else if (files.length === 1 && selectedUnit) {
+            const selIdx = nextUnits.findIndex((u) => u.id === selectedUnit.id);
+            if (selIdx >= 0) {
+              nextUnits[selIdx] = { ...nextUnits[selIdx], fiosPlanilha: payload };
+              matchedCount += 1;
+              unitsChanged = true;
+            }
+            setImportedPlanilha(res);
+          } else if (files.length === 1) {
+            setImportedPlanilha(res);
+          }
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (unitsChanged && onUpdateUnits) {
+        onUpdateUnits(nextUnits);
+        if (files.length === 1) setImportedPlanilha(null);
+      }
+
+      if (foundWireCount > 0) {
+        setTab('calculadora');
+        if (files.length === 1 && lastFoundRes) {
+          onToast(
+            `Planilha lida${matchedCount > 0 ? ' e vinculada à UH' : ''}: ${lastFoundRes.m15.toFixed(1)} m (1,5) · ${lastFoundRes.m25.toFixed(1)} m (2,5) · ${lastFoundRes.m40.toFixed(1)} m (4,0/6,0).`,
+            'ok'
+          );
+        } else {
+          onToast(
+            `${foundWireCount} planilha(s) com fios lida(s) · ${matchedCount} vinculada(s) às UHs por CPF/Selo${failedCount > 0 ? ` (${failedCount} com erro)` : ''}.`,
+            'ok'
+          );
+        }
+      } else {
+        onToast(
+          'Nenhum item de cabo 1,5 / 2,5 / 4,0 mm² (ex.: 91924, 91926, 91928) encontrado na seleção.',
+          'info'
+        );
+      }
+    } finally {
+      setImportingPlanilhas(false);
+      setImportProgress('');
+    }
+  };
 
   const calibration = useMemo(
     () => analisarCalibracaoHistorica(history),
@@ -123,17 +350,19 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
 
   const handleOpenLogModal = () => {
     setDraftMeasurement({
-      seloUh: selectedUnit?.cabecalho.selo || `UH-${history.length + 1}`,
+      seloUh: selectedUnit
+        ? getSeloUhDisplay(selectedUnit)
+        : `UH-${history.length + 1}`,
       nucleo: selectedUnit?.cabecalho.poligonal || '',
       municipio: selectedUnit?.cabecalho.cidade || 'RECIFE',
       data: new Date().toISOString().slice(0, 10),
-      orcado15: calc.teorico15,
-      orcado25: calc.teorico25,
-      orcado40: calc.teorico40,
+      orcado15: inicialAtivo ? inicialAtivo.m15 : calc.teorico15,
+      orcado25: inicialAtivo ? inicialAtivo.m25 : calc.teorico25,
+      orcado40: inicialAtivo ? inicialAtivo.m40 : calc.teorico40,
       executado15: calc.calibrado15,
       executado25: calc.calibrado25,
       executado40: calc.calibrado40,
-      observacao: '',
+      observacao: inicialAtivo ? `Ref. inicial: ${inicialAtivo.origemLabel}` : '',
     });
     setLogModalOpen(true);
   };
@@ -241,6 +470,44 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            className="hidden"
+            onChange={handleImportPlanilhaFios}
+          />
+          <input
+            ref={folderInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            className="hidden"
+            onChange={handleImportPlanilhaFios}
+            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
+          />
+          <button
+            type="button"
+            disabled={importingPlanilhas}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-300 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-950 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>
+              {importingPlanilhas ? importProgress || 'Lendo...' : 'Importar Planilha(s)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={importingPlanilhas}
+            onClick={() => folderInputRef.current?.click()}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-white px-3.5 py-2 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:opacity-60 whitespace-nowrap"
+            title="Importar pasta inteira de planilhas Excel para vincular fios por CPF/Selo"
+          >
+            <FolderUp className="h-4 w-4" />
+            <span>Pasta Excel</span>
+          </button>
           <button
             type="button"
             onClick={handleOpenLogModal}
@@ -284,6 +551,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             {calc.calibrado15.toFixed(1)} m
           </p>
           <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+            {inicialAtivo ? `Inicial: ${inicialAtivo.m15.toFixed(1)} m · ` : ''}
             Teórico: {calc.teorico15.toFixed(1)} m · K={formula.k15.toFixed(3)}
           </p>
         </div>
@@ -295,6 +563,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             {calc.calibrado25.toFixed(1)} m
           </p>
           <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+            {inicialAtivo ? `Inicial: ${inicialAtivo.m25.toFixed(1)} m · ` : ''}
             Teórico: {calc.teorico25.toFixed(1)} m · K={formula.k25.toFixed(3)}
           </p>
         </div>
@@ -306,6 +575,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             {calc.calibrado40.toFixed(1)} m
           </p>
           <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+            {inicialAtivo ? `Inicial: ${inicialAtivo.m40.toFixed(1)} m · ` : ''}
             Teórico: {calc.teorico40.toFixed(1)} m · K={formula.k40.toFixed(3)}
           </p>
         </div>
@@ -317,6 +587,9 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             {calc.calibradoTotal.toFixed(1)} m
           </p>
           <p className="mt-1 font-mono text-xs text-blue-200 tabular-nums">
+            {inicialAtivo
+              ? `Inicial: ${inicialAtivo.totalM.toFixed(1)} m · `
+              : ''}
             Custo est.: {formatCurrencyBRL(calc.custoCalibrado)}
           </p>
         </div>
@@ -356,13 +629,16 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
           <span>Origem do croqui:</span>
           <select
             value={selectedUnitId}
-            onChange={(e) => setSelectedUnitId(e.target.value)}
+            onChange={(e) => {
+              setSelectedUnitId(e.target.value);
+              setImportedPlanilha(null);
+            }}
             className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
           >
             <option value="manual">Croqui avulso (editar aqui)</option>
             {units.map((u) => (
               <option key={u.id} value={u.id}>
-                {u.cabecalho.selo} — {u.cabecalho.proprietario}
+                {getSeloUhDisplay(u)} — {u.cabecalho.proprietario}
               </option>
             ))}
           </select>
@@ -372,6 +648,215 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
       {/* Tab 1: Calculadora pelo Croqui */}
       {tab === 'calculadora' && (
         <div className="space-y-4">
+          {isDefaultCroqui && (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div>
+                <strong className="font-semibold">
+                  Atenção — origem dos valores ({calc.calibradoTotal.toFixed(1)} m):
+                </strong>{' '}
+                Esta UH ainda está com os <strong>6 cômodos padrão (40,4 m²)</strong>{' '}
+                gravados antes da leitura automática de áreas do PDF (Sala 11,20 m²,
+                Quartos 8,96 e 8,40 m², Cozinha 5,72 m², Banheiro 2,80 m² e Área de
+                Serviço 3,30 m²). Como ainda há{' '}
+                <strong>{history.length} medição(ões)</strong> de calibração (
+                <span className="font-mono">K={formula.k15.toFixed(3)}</span>), o
+                Total Calibrado está igual ao Teórico. Reimporte o PDF desta UH em{' '}
+                <strong>Morar Bem PE</strong> para carregar as áreas reais do laudo.
+              </div>
+            </div>
+          )}
+
+          {/* Comparativo Quantitativo Inicial (Planilha / Laudo) × Total Calibrado */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Comparativo: Quantitativo Inicial × Total Calibrado
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {inicialAtivo
+                    ? `Origem inicial: ${inicialAtivo.origemLabel}${inicialAtivo.remocaoM > 0 ? ` · Remoção de cabos no laudo (104792): ${inicialAtivo.remocaoM.toFixed(2)} m` : ''}`
+                    : 'Nenhum cabo elétrico encontrado nos itens desta UH. Clique em "Importar Planilha (.xlsx)" para comparar com o quantitativo inicial da planilha.'}
+                </p>
+              </div>
+              {(importedPlanilha || selectedUnit?.fiosPlanilha) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportedPlanilha(null);
+                    if (selectedUnit?.fiosPlanilha && onUpdateUnits) {
+                      onUpdateUnits(
+                        units.map((u) =>
+                          u.id === selectedUnit.id
+                            ? { ...u, fiosPlanilha: undefined }
+                            : u
+                        )
+                      );
+                    }
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Limpar planilha</span>
+                </button>
+              )}
+            </div>
+
+            {inicialAtivo ? (
+              <div className="mt-4 grid gap-4 lg:grid-cols-5">
+                <div className="overflow-x-auto lg:col-span-3">
+                  <table className="w-full min-w-[520px] border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-900 text-left text-white">
+                        <th className="px-3 py-2.5">Bitola / Item</th>
+                        <th className="px-3 py-2.5 text-right">Inicial (Plan./Laudo)</th>
+                        <th className="px-3 py-2.5 text-right">Teórico (Croqui)</th>
+                        <th className="px-3 py-2.5 text-right">Total Calibrado</th>
+                        <th className="px-3 py-2.5 text-right">Diferença (Cal. − Ini.)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {[
+                        {
+                          label: 'Cabo 1,5 mm² (91924)',
+                          ini: inicialAtivo.m15,
+                          teo: calc.teorico15,
+                          cal: calc.calibrado15,
+                        },
+                        {
+                          label: 'Cabo 2,5 mm² (91926)',
+                          ini: inicialAtivo.m25,
+                          teo: calc.teorico25,
+                          cal: calc.calibrado25,
+                        },
+                        {
+                          label: 'Cabo 4,0/6,0 mm² (91928)',
+                          ini: inicialAtivo.m40,
+                          teo: calc.teorico40,
+                          cal: calc.calibrado40,
+                        },
+                      ].map((row) => {
+                        const diff = row.cal - row.ini;
+                        const pct = row.ini > 0 ? (diff / row.ini) * 100 : null;
+                        return (
+                          <tr key={row.label} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 font-medium text-slate-900">
+                              {row.label}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                              {row.ini.toFixed(2)} m
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-slate-600 tabular-nums">
+                              {row.teo.toFixed(1)} m
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-blue-900 tabular-nums">
+                              {row.cal.toFixed(1)} m
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono font-semibold tabular-nums ${
+                                Math.abs(diff) <= 5
+                                  ? 'text-emerald-800'
+                                  : diff > 0
+                                    ? 'text-amber-800'
+                                    : 'text-blue-800'
+                              }`}
+                            >
+                              {diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1)} m
+                              {pct !== null
+                                ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(0)}%)`
+                                : ''}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="bg-slate-100 font-semibold">
+                        <td className="px-3 py-2.5 text-slate-950">TOTAL DE CABOS</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-950 tabular-nums">
+                          {inicialAtivo.totalM.toFixed(2)} m
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-800 tabular-nums">
+                          {calc.teoricoTotal.toFixed(1)} m
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-blue-950 tabular-nums">
+                          {calc.calibradoTotal.toFixed(1)} m
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-900 tabular-nums">
+                          {(() => {
+                            const d = calc.calibradoTotal - inicialAtivo.totalM;
+                            const p =
+                              inicialAtivo.totalM > 0
+                                ? (d / inicialAtivo.totalM) * 100
+                                : 0;
+                            return `${d >= 0 ? '+' : ''}${d.toFixed(1)} m (${p >= 0 ? '+' : ''}${p.toFixed(0)}%)`;
+                          })()}
+                        </td>
+                      </tr>
+                      <tr className="bg-blue-50/60">
+                        <td className="px-3 py-2.5 font-semibold text-blue-950">
+                          CUSTO ESTIMADO (R$)
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                          {formatCurrencyBRL(inicialAtivo.custoTotal)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-700 tabular-nums">
+                          {formatCurrencyBRL(calc.custoTeorico)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-blue-950 tabular-nums">
+                          {formatCurrencyBRL(calc.custoCalibrado)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                          {(() => {
+                            const dc = calc.custoCalibrado - inicialAtivo.custoTotal;
+                            return `${dc >= 0 ? '+' : ''}${formatCurrencyBRL(dc)}`;
+                          })()}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="h-52 lg:col-span-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={comparativoData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                      <YAxis tick={{ fontSize: 10 }} />
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar
+                        dataKey="Inicial"
+                        name="Inicial (m)"
+                        fill="#059669"
+                        radius={[3, 3, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="Teorico"
+                        name="Teórico (m)"
+                        fill="#94a3b8"
+                        radius={[3, 3, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="Calibrado"
+                        name="Calibrado (m)"
+                        fill="#1e3a8a"
+                        radius={[3, 3, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-xs text-slate-600">
+                Envie a planilha Excel (ex.: <span className="font-mono">QAC_UO2_LE_...xlsx</span> ou{' '}
+                <span className="font-mono">OTIMIZADOR_*.xlsx</span>) pelo botão{' '}
+                <strong>Importar Planilha (.xlsx)</strong> ou reimporte o PDF da UH em{' '}
+                <strong>Morar Bem PE</strong> para comparar automaticamente os metros de cabo
+                iniciais com o Total Calibrado.
+              </div>
+            )}
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-600">
             <strong className="text-slate-900">Fórmula aplicada:</strong> Para cada
             cômodo, calcula-se o trecho horizontal (distância ao QDC + fração do

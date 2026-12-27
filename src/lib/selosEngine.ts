@@ -175,6 +175,14 @@ export async function importarPlanilhaSelos(file: File): Promise<{
   const records: SelosRecord[] = [];
   const now = new Date().toISOString();
 
+  const ehPlanilhaIndividualLaudo =
+    normHeaders.some((h) => h.includes('sinapi') || h.includes('precounitario') || h.includes('valorunitario')) &&
+    !normHeaders.some((h) => h.includes('valororcado') || h.includes('valormedido'));
+
+  if (ehPlanilhaIndividualLaudo) {
+    return { records: [], headerRowIndex, sheetName };
+  }
+
   for (let r = headerRowIndex + 1; r < rows.length; r++) {
     const row = rows[r];
     if (!row || row.every((c) => ehTracoOuVazio(c))) continue;
@@ -217,6 +225,17 @@ export async function importarPlanilhaSelos(file: File): Promise<{
       continue;
     }
 
+    // Ignorar linhas totalmente sem valor financeiro, sem beneficiário e sem status (ruído de laudos avulsos)
+    const beneficiarioStr = String(get(idxBenef) || '').trim();
+    if (
+      valorOrcado === 0 &&
+      valorMedido === 0 &&
+      !beneficiarioStr &&
+      statusInfo.category === 'vazio'
+    ) {
+      continue;
+    }
+
     records.push({
       id: uid('selo'),
       municipio: municipio || 'RECIFE',
@@ -230,7 +249,7 @@ export async function importarPlanilhaSelos(file: File): Promise<{
       analiseRaw: statusInfo.label,
       statusCategory: statusInfo.category,
       colHOriginal: String(get(idxColH) || '').trim(),
-      beneficiario: String(get(idxBenef) || '').trim(),
+      beneficiario: beneficiarioStr,
       saldoExecutar,
       retencaoTecnica,
       valorLiquido,

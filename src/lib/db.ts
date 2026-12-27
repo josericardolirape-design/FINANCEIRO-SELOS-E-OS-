@@ -35,10 +35,11 @@ export function createEmptyDatabase(): AppDatabase {
   return {
     schemaVersion: 1,
     lastModified: new Date().toISOString(),
-    tetoPrograma: 16000,
+    tetoPrograma: 16200,
     selosRecords: [],
     morarBemUnits: [],
     sinapiBanco: criarSinapiBancoInicial(),
+    sinapiPorSelo: {},
     wireFormula: { ...DEFAULT_WIRE_FORMULA },
     wireMeasurements: [],
     wcSurveys: [],
@@ -63,26 +64,122 @@ function openIDB(): Promise<IDBDatabase> {
   });
 }
 
+function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
+  const units = Array.isArray(raw.morarBemUnits) ? raw.morarBemUnits : [];
+  const surveys = Array.isArray(raw.wcSurveys) ? raw.wcSurveys : [];
+
+  const formatCpf = (d: string) =>
+    d.length === 11
+      ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`
+      : '';
+
+  const parseFn = (fn?: string) => {
+    const base = String(fn || '')
+      .replace(/\.pdf$/i, '')
+      .trim();
+    const parts = base.split(/[_-]+/).filter(Boolean);
+    if (parts.length < 5) return null;
+    const cpf = parts[3].replace(/\D/g, '');
+    if (cpf.length !== 11) return null;
+    const p0 = parts[0].toUpperCase();
+    const selo = p0.replace(/^Q(?=[A-Z0-9])/i, '').trim() || p0.charAt(0);
+    const uhDigits = parts[1].replace(/\D/g, '');
+    const uh = uhDigits ? String(Number.parseInt(uhDigits, 10)) : parts[1].toUpperCase();
+    const seloUh = uhDigits
+      ? `${selo}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
+      : `${selo}${uh}`;
+    const nome = parts.slice(4).join(' ').replace(/\s+/g, ' ').trim();
+    return { selo, uh, seloUh, cpf, cpfFmt: formatCpf(cpf), nome };
+  };
+
+  const normNome = (s: string) =>
+    String(s || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normalizedUnits = units.map((u) => {
+    const parsed = parseFn(u.nomeArquivoPdf);
+    if (!parsed) return u;
+    return {
+      ...u,
+      cabecalho: {
+        ...u.cabecalho,
+        selo: parsed.selo,
+        quadra: parsed.selo,
+        unidadeHabitacional: parsed.uh,
+        cpfLimpo: parsed.cpf,
+        cpf: parsed.cpfFmt,
+        proprietario: u.cabecalho.proprietario || parsed.nome,
+      },
+    };
+  });
+
+  const normalizedSurveys = surveys.map((s) => {
+    const linked =
+      (s.morarBemId && normalizedUnits.find((u) => u.id === s.morarBemId)) ||
+      normalizedUnits.find(
+        (u) =>
+          normNome(u.cabecalho.proprietario) === normNome(s.beneficiario) &&
+          normNome(s.beneficiario).length >= 4
+      );
+    if (!linked) return s;
+    const parsed = parseFn(linked.nomeArquivoPdf);
+    const seloBase =
+      parsed?.selo ||
+      String(linked.cabecalho.selo || linked.cabecalho.quadra || '')
+        .toUpperCase()
+        .replace(/^Q(?=[A-Z0-9])/i, '');
+    const uhDigits = (
+      parsed?.uh || String(linked.cabecalho.unidadeHabitacional || '')
+    ).replace(/\D/g, '');
+    const seloUh =
+      parsed?.seloUh ||
+      (seloBase && uhDigits
+        ? `${seloBase}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
+        : s.seloUh);
+    const cpfDigits = String(
+      s.cpf || parsed?.cpf || linked.cabecalho.cpfLimpo || ''
+    ).replace(/\D/g, '');
+    return {
+      ...s,
+      seloUh: seloUh || s.seloUh,
+      cpf: cpfDigits.length === 11 ? formatCpf(cpfDigits) : s.cpf || '',
+      morarBemId: s.morarBemId || linked.id,
+    };
+  });
+
+  return { morarBemUnits: normalizedUnits, wcSurveys: normalizedSurveys };
+}
+
 function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDatabase {
   const base = createEmptyDatabase();
   if (!raw || typeof raw !== 'object') return base;
   const rawTeto = Number(raw.tetoPrograma);
+  const { morarBemUnits, wcSurveys } = normalizarUnidadesESurveys(raw);
   return {
     schemaVersion: 1,
     lastModified: raw.lastModified || base.lastModified,
-    tetoPrograma: Number.isFinite(rawTeto) && rawTeto > 0 ? rawTeto : 16000,
+    tetoPrograma: Number.isFinite(rawTeto) && rawTeto > 0 ? rawTeto : 16200,
     selosRecords: Array.isArray(raw.selosRecords) ? raw.selosRecords : [],
-    morarBemUnits: Array.isArray(raw.morarBemUnits) ? raw.morarBemUnits : [],
+    morarBemUnits,
     sinapiBanco: {
       ...base.sinapiBanco,
       ...(raw.sinapiBanco && typeof raw.sinapiBanco === 'object' ? raw.sinapiBanco : {}),
     },
+    sinapiPorSelo:
+      raw.sinapiPorSelo && typeof raw.sinapiPorSelo === 'object'
+        ? raw.sinapiPorSelo
+        : {},
     wireFormula: {
       ...DEFAULT_WIRE_FORMULA,
       ...(raw.wireFormula && typeof raw.wireFormula === 'object' ? raw.wireFormula : {}),
     },
     wireMeasurements: Array.isArray(raw.wireMeasurements) ? raw.wireMeasurements : [],
-    wcSurveys: Array.isArray(raw.wcSurveys) ? raw.wcSurveys : [],
+    wcSurveys,
   };
 }
 

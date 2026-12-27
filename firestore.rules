@@ -1,0 +1,516 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny everything not explicitly allowed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() > 0
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidHash(val) {
+      return val is string && val.size() > 0 && val.size() <= 64;
+    }
+
+    function isValidNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function hasValidParent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == userId;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (called on BOTH create and update)
+    // -------------------------------------------------------------------------
+    function isValidUserRoot(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'tetoPrograma',
+          'wireFormula',
+          'sinapiBancoCount',
+          'lastModified',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'tetoPrograma',
+          'wireFormula',
+          'sinapiBancoCount',
+          'lastModified',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidNumber(data.tetoPrograma, 0, 10000000)
+        && data.wireFormula is map
+        && data.wireFormula.size() <= 30
+        && isValidNumber(data.sinapiBancoCount, 0, 100000)
+        && isValidString(data.lastModified, 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMorarBemUnitDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'selo',
+          'cpfLimpo',
+          'valorOriginal',
+          'unit',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'selo',
+          'cpfLimpo',
+          'valorOriginal',
+          'unit',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidString(data.selo, 120)
+        && isValidString(data.cpfLimpo, 20)
+        && isValidNumber(data.valorOriginal, 0, 10000000)
+        && data.unit is map
+        && data.unit.size() <= 30
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWcSurveyDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'seloUh',
+          'survey',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'seloUh',
+          'survey',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidString(data.seloUh, 120)
+        && data.survey is map
+        && data.survey.size() <= 30
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWireMeasurementDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'seloUh',
+          'measurement',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'seloUh',
+          'measurement',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidString(data.seloUh, 120)
+        && data.measurement is map
+        && data.measurement.size() <= 35
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSinapiSeloDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'seloKey',
+          'entries',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'seloKey',
+          'entries',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidString(data.seloKey, 128)
+        && data.entries is map
+        && data.entries.size() <= 500
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSinapiBancoBatchDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'batchIndex',
+          'entries',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'batchIndex',
+          'entries',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidNumber(data.batchIndex, 0, 500)
+        && data.entries is map
+        && data.entries.size() <= 250
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSelosBatchDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'batchIndex',
+          'recordCount',
+          'records',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'batchIndex',
+          'recordCount',
+          'records',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidNumber(data.batchIndex, 0, 2000)
+        && isValidNumber(data.recordCount, 0, 600)
+        && data.records is list
+        && data.records.size() <= 600
+        && (data.records.size() == 0 || data.records[0] is map)
+        && data.recordCount == data.records.size()
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Master Gate Root Document (owner only)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserRoot(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserRoot(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tetoPrograma',
+          'wireFormula',
+          'sinapiBancoCount',
+          'lastModified',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/morarBemUnits/{unitId} — 1 doc per UH / laudo PDF
+      // -----------------------------------------------------------------------
+      match /morarBemUnits/{unitId} {
+        allow get: if isValidId(userId) && isValidId(unitId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(unitId)
+          && isVerifiedOwner(userId)
+          && isValidMorarBemUnitDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(unitId)
+          && isVerifiedOwner(userId)
+          && isValidMorarBemUnitDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'selo',
+            'cpfLimpo',
+            'valorOriginal',
+            'unit',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(unitId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/wcSurveys/{surveyId}
+      // -----------------------------------------------------------------------
+      match /wcSurveys/{surveyId} {
+        allow get: if isValidId(userId) && isValidId(surveyId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(surveyId)
+          && isVerifiedOwner(userId)
+          && isValidWcSurveyDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(surveyId)
+          && isVerifiedOwner(userId)
+          && isValidWcSurveyDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seloUh',
+            'survey',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(surveyId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/wireMeasurements/{measurementId}
+      // -----------------------------------------------------------------------
+      match /wireMeasurements/{measurementId} {
+        allow get: if isValidId(userId) && isValidId(measurementId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(measurementId)
+          && isVerifiedOwner(userId)
+          && isValidWireMeasurementDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(measurementId)
+          && isVerifiedOwner(userId)
+          && isValidWireMeasurementDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seloUh',
+            'measurement',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(measurementId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/sinapiPorSelo/{seloKey}
+      // -----------------------------------------------------------------------
+      match /sinapiPorSelo/{seloKey} {
+        allow get: if isValidId(userId) && isValidId(seloKey) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(seloKey)
+          && isVerifiedOwner(userId)
+          && isValidSinapiSeloDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(seloKey)
+          && isVerifiedOwner(userId)
+          && isValidSinapiSeloDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seloKey',
+            'entries',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(seloKey)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/sinapiBancoBatches/{batchId}
+      // -----------------------------------------------------------------------
+      match /sinapiBancoBatches/{batchId} {
+        allow get: if isValidId(userId) && isValidId(batchId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && isValidSinapiBancoBatchDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && isValidSinapiBancoBatchDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'batchIndex',
+            'entries',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/selosBatches/{batchId}
+      // -----------------------------------------------------------------------
+      match /selosBatches/{batchId} {
+        allow get: if isValidId(userId) && isValidId(batchId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && isValidSelosBatchDoc(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && isValidSelosBatchDoc(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'batchIndex',
+            'recordCount',
+            'records',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+    }
+  }
+}
