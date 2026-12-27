@@ -523,14 +523,22 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-[#f3f6fb] text-slate-900">
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-          <div className="flex h-16 items-center border-b border-slate-200 px-5">
-            <span className="font-display text-base font-bold leading-tight tracking-tight text-blue-950">
-              Análise Serviços OS
-            </span>
+        <aside className="no-print hidden w-64 shrink-0 flex-col bg-[#0f1c3f] text-slate-200 shadow-lg lg:flex">
+          <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/20 text-blue-200 ring-1 ring-blue-400/30 font-display text-xs font-bold">
+              OS
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-display text-sm font-bold leading-tight tracking-tight text-white">
+                Análise Serviços OS
+              </p>
+              <p className="truncate text-[11px] text-blue-200/70">
+                Auditoria & Teto R$ 16.200
+              </p>
+            </div>
           </div>
 
           <nav className="flex-1 space-y-1 p-3" aria-label="Navegação principal">
@@ -541,25 +549,32 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setRoute(item.id)}
-                  className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium transition-all whitespace-nowrap ${
                     active
-                      ? 'bg-blue-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                      ? 'bg-white/15 text-white shadow-sm ring-1 ring-white/15'
+                      : 'text-slate-300 hover:bg-white/8 hover:text-white'
                   }`}
                 >
-                  <item.icon className="h-4 w-4 shrink-0" />
+                  <item.icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? 'text-blue-300' : 'text-slate-400'
+                    }`}
+                  />
                   <span>{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="border-t border-slate-200 p-4">
-            <PWAInstallButton />
+          <div className="border-t border-white/10 p-4 space-y-3">
+            <PWAInstallButton dark />
             {user && (
-              <p className="mt-3 truncate text-xs text-slate-500">
-                {user.email || user.displayName}
-              </p>
+              <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                <p className="truncate text-[11px] text-slate-300">
+                  {user.email || user.displayName}
+                </p>
+              </div>
             )}
           </div>
         </aside>
@@ -567,21 +582,19 @@ export default function App() {
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar */}
-          <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-sm sm:h-16 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2 text-sm">
+          <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 shadow-xs backdrop-blur-md sm:h-16 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5 text-sm">
               <span className="font-display font-bold text-blue-950 lg:hidden whitespace-nowrap shrink-0">
                 Análise OS
               </span>
               <span className="text-slate-300 lg:hidden">/</span>
-              <span className="truncate font-medium text-slate-800">
+              <span className="truncate font-semibold text-slate-900">
                 {ROUTE_TITLES[route]}
               </span>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <div className="hidden sm:block">
-                <PWAInstallButton compact />
-              </div>
+              <PWAInstallButton compact hideLabelOnXs />
               <button
                 type="button"
                 onClick={() => setRoute('relatorios')}

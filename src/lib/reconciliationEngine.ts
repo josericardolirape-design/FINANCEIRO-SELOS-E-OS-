@@ -89,6 +89,7 @@ export interface ReconciliationSummary {
   acimaTetoCount: number;
   altoRiscoCount: number;
   comErroCalculoCount: number;
+  comErroEletricaCount: number;
   omissaoCeramicaWcCount: number;
   pagosCount: number;
   somaPdfOriginal: number;
@@ -628,6 +629,7 @@ export function gerarCruzamentoCompleto(
       (r) => r.riscoEstouro === 'alto' || r.riscoEstouro === 'estourado'
     ).length,
     comErroCalculoCount: rows.filter((r) => r.audit.temAlgumErroCalculo).length,
+    comErroEletricaCount: rows.filter((r) => r.audit.eletrica.temProblema).length,
     omissaoCeramicaWcCount: rows.filter((r) => r.audit.omissaoCeramicaWc).length,
     pagosCount: rows.filter((r) => r.valorPago > 0).length,
     somaPdfOriginal: Number(
@@ -682,6 +684,7 @@ export function exportarCruzamentoExcel(
     ['Bateram (PDF ≈ Excel)', summary.bateuCount],
     ['Com Divergência (PDF ≠ Excel)', summary.divergenciaCount],
     ['Com Erro de Cálculo Interno (Qtd × Unit)', summary.comErroCalculoCount],
+    ['Com Alerta/Erro na Parte Elétrica', summary.comErroEletricaCount],
     ['Omissão Crítica de Cerâmica no WC', summary.omissaoCeramicaWcCount],
     ['Acima do Teto Pós-Análise', summary.acimaTetoCount],
     ['Alto Risco / Estourado (>= 95% teto)', summary.altoRiscoCount],
@@ -724,6 +727,8 @@ export function exportarCruzamentoExcel(
       'OMISSÃO CERÂMICA WC',
       'ACRÉSC. WC (R$)',
       'AJUSTE FIOS (R$)',
+      'ALERTA ELÉTRICA',
+      'DETALHES ELÉTRICA',
       'TOTAL PÓS-ANÁLISE (R$)',
       'TETO PROGRAMA (R$)',
       'SALDO DO TETO (R$)',
@@ -755,6 +760,8 @@ export function exportarCruzamentoExcel(
       r.audit.omissaoCeramicaWc ? 'OMITIDA' : 'OK',
       r.acrescimoWcEstimado,
       r.ajusteFiosLiquido,
+      r.audit.eletrica.temProblema ? 'ALERTA' : 'OK',
+      r.audit.eletrica.alertas.map((a) => a.titulo).join(' | ') || 'OK',
       r.valorEstimadoPosAnalise,
       r.tetoPrograma,
       r.saldoTeto,

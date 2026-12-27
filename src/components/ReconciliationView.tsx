@@ -12,6 +12,12 @@ import {
   FolderUp,
   ShieldAlert,
   Calculator,
+  Wallet,
+  Zap,
+  TrendingUp,
+  SlidersHorizontal,
+  FileWarning,
+  Check,
 } from 'lucide-react';
 import type {
   AppDatabase,
@@ -50,6 +56,7 @@ interface ReconciliationViewProps {
 type FilterMode =
   | 'todos'
   | 'erro_calculo'
+  | 'erro_eletrica'
   | 'omissao_wc'
   | 'divergencia'
   | 'pagos'
@@ -145,6 +152,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
     const qDigits = q.replace(/\D/g, '');
     return rows.filter((r) => {
       if (filter === 'erro_calculo' && !r.audit.temAlgumErroCalculo) return false;
+      if (filter === 'erro_eletrica' && !r.audit.eletrica.temProblema) return false;
       if (filter === 'omissao_wc' && !r.audit.omissaoCeramicaWc) return false;
       if (filter === 'divergencia' && r.status !== 'divergencia') return false;
       if (filter === 'pagos' && r.valorPago <= 0) return false;
@@ -420,104 +428,143 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
       </div>
 
-      {/* Caixa de Teto do Programa (Padrão R$ 16.200,00) */}
-      <section className="rounded-xl border border-blue-200 bg-blue-50/60 p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-slate-950">
-              Teto Financeiro por Selo / UH
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600">
-              Usado para medir adequação financeira, omissão de cerâmica no WC e risco de estouro do orçamento.
-            </p>
+      {/* Teto Financeiro por Selo / UH — Layout Executivo */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0f1c3f] text-white shadow-xs">
+              <SlidersHorizontal className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                <h2 className="text-sm font-bold text-slate-950">
+                  Teto Financeiro por Selo / UH
+                </h2>
+                <span className="text-slate-300 hidden sm:inline">·</span>
+                <span className="font-mono text-sm font-bold text-blue-900 tabular-nums">
+                  {formatCurrencyBRL(db.tetoPrograma || 16200)}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Referência para adequação financeira, omissão de cerâmica no WC, erros elétricos e risco de estouro.
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center shrink-0">
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs focus-within:border-blue-700 focus-within:ring-2 focus-within:ring-blue-100">
+              <span className="flex items-center border-r border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-500 select-none">
                 R$
               </span>
               <input
                 id="teto-programa-input"
                 type="text"
+                inputMode="decimal"
                 value={tetoInput}
                 onChange={(e) => setTetoInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleApplyTeto(false);
                 }}
-                className="min-h-[40px] w-36 rounded-lg border border-slate-300 bg-white pl-9 pr-3 font-mono text-sm font-bold text-slate-950 tabular-nums focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                placeholder="16200"
+                className="min-h-[42px] w-full sm:w-32 bg-white px-3 font-mono text-sm font-bold text-slate-950 tabular-nums focus:outline-none"
+                placeholder="16.200,00"
+                aria-label="Valor do teto financeiro em reais"
               />
+              <button
+                type="button"
+                onClick={() => handleApplyTeto(false)}
+                className="min-h-[42px] bg-[#0f1c3f] px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-900 whitespace-nowrap"
+              >
+                Aplicar
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => handleApplyTeto(false)}
-              className="min-h-[40px] rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-            >
-              Definir Teto
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyTeto(true, 16200)}
-              className="min-h-[40px] rounded-lg border border-blue-300 bg-white px-3.5 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50 whitespace-nowrap"
-            >
-              Aplicar R$ 16.200,00
-            </button>
+
+            {Math.abs((db.tetoPrograma || 16200) - 16200) > 0.01 ? (
+              <button
+                type="button"
+                onClick={() => handleApplyTeto(true, 16200)}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
+              >
+                Usar R$ 16.200,00
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleApplyTeto(true, 16200)}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap"
+                title="Reaplicar R$ 16.200,00 em todas as UHs carregadas"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Padrão R$ 16.200,00
+              </button>
+            )}
           </div>
         </div>
       </section>
 
       {/* KPIs Financeiros e de Auditoria */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Total Pago (Executados)
-          </p>
-          <p className="mt-2 font-mono text-lg font-bold text-emerald-800 tabular-nums">
+        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-600">
+              Total Pago (Executados)
+            </p>
+            <Wallet className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2.5 font-mono text-xl font-bold text-emerald-800 tabular-nums">
             {formatCurrencyBRL(summary.somaValorPago)}
           </p>
-          <p className="mt-1 font-mono text-xs text-slate-600 tabular-nums">
-            Saldo a pagar: {formatCurrencyBRL(summary.somaSaldoAPagar)} ({summary.pagosCount} pago(s))
+          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+            Saldo: {formatCurrencyBRL(summary.somaSaldoAPagar)} · {summary.pagosCount} pago(s)
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Auditoria PDF × Excel & Cálculos
-          </p>
-          <p className="mt-2 font-mono text-lg font-bold text-slate-950 tabular-nums">
+        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-rose-500 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-600">
+              Auditoria PDF × Excel
+            </p>
+            <FileWarning className="h-4 w-4 text-rose-500" />
+          </div>
+          <p className="mt-2.5 font-mono text-xl font-bold text-slate-950 tabular-nums">
             {summary.divergenciaCount} div. · {summary.comErroCalculoCount} erro(s)
           </p>
-          <p className="mt-1 font-mono text-xs text-slate-600 tabular-nums">
-            PDF: {formatCurrencyBRL(summary.somaPdfOriginal)} · XLS:{' '}
+          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+            PDF {formatCurrencyBRL(summary.somaPdfOriginal)} · XLS{' '}
             {formatCurrencyBRL(summary.somaExcelOrcado)}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Omissão Cerâmica WC & Fios
+        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-amber-500 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-600">
+              Elétrica & Cerâmica WC
+            </p>
+            <Zap className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2.5 font-mono text-xl font-bold text-amber-800 tabular-nums">
+            {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC
           </p>
-          <p className="mt-2 font-mono text-lg font-bold text-amber-800 tabular-nums">
-            {summary.omissaoCeramicaWcCount} omitida(s)
-          </p>
-          <p className="mt-1 font-mono text-xs text-slate-600 tabular-nums">
-            WC: +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios: +
+          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+            WC +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios +
             {formatCurrencyBRL(summary.somaAjusteFios)}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Projeção vs Teto ({formatCurrencyBRL(db.tetoPrograma)})
-          </p>
+        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-[#0f1c3f] bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-600">
+              Projeção ({formatCurrencyBRL(db.tetoPrograma)})
+            </p>
+            <TrendingUp className="h-4 w-4 text-[#0f1c3f]" />
+          </div>
           <p
-            className={`mt-2 font-mono text-lg font-bold tabular-nums ${
-              summary.saldoGlobalTeto < 0 ? 'text-red-700' : 'text-blue-900'
+            className={`mt-2.5 font-mono text-xl font-bold tabular-nums ${
+              summary.saldoGlobalTeto < 0 ? 'text-red-700' : 'text-blue-950'
             }`}
           >
             {formatCurrencyBRL(summary.somaEstimadoPosAnalise)}
           </p>
-          <p className="mt-1 text-xs text-slate-600">
+          <p className="mt-1.5 text-xs text-slate-500">
             {summary.acimaTetoCount > 0 ? (
               <span className="font-semibold text-red-700">
                 {summary.acimaTetoCount} estourado(s)
@@ -531,7 +578,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
       </div>
 
       {/* Filtros e Buscador por CPF */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -540,11 +587,11 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por CPF (ex: 36821756449), selo, UH ou nome..."
-              className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-slate-50/50 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
             />
           </div>
           <p className="text-[11px] text-slate-500">
-            Dica: edite a coluna <strong>Valor Pago</strong> diretamente na tabela para atualizar o saldo financeiro.
+            Edite a coluna <strong>Valor Pago</strong> diretamente na tabela para atualizar o saldo.
           </p>
         </div>
 
@@ -552,6 +599,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           {(
             [
               ['todos', `Todos (${rows.length})`],
+              ['erro_eletrica', `Erro Elétrica (${summary.comErroEletricaCount})`],
               ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
               ['omissao_wc', `Omissão Cerâm. WC (${summary.omissaoCeramicaWcCount})`],
               ['divergencia', `Divergência (${summary.divergenciaCount})`],
@@ -570,7 +618,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
               onClick={() => setFilter(key)}
               className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 filter === key
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-[#0f1c3f] text-white shadow-xs'
                   : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -582,7 +630,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
 
       {/* Tabela Principal */}
       {rows.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center shadow-xs">
           <p className="text-base font-semibold text-slate-900">
             Nenhum dado para auditar ainda
           </p>
@@ -591,14 +639,14 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1120px] border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700">
-                  <th className="px-3 py-3">Selo / CPF</th>
-                  <th className="px-3 py-3">Beneficiário</th>
-                  <th className="px-3 py-3 whitespace-nowrap">Cerâmica WC</th>
+                <tr className="bg-[#0f1c3f] text-left font-semibold text-white">
+                  <th className="px-3.5 py-3.5">Selo / CPF</th>
+                  <th className="px-3 py-3.5">Beneficiário</th>
+                  <th className="px-3 py-3.5 whitespace-nowrap">Cerâmica WC</th>
                   <th className="px-3 py-3 text-right">PDF</th>
                   <th className="px-3 py-3 text-right">Excel</th>
                   <th className="px-3 py-3 text-right">Dif. PDF×XLS</th>
@@ -902,6 +950,47 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                 )}
                               </div>
                             </div>
+
+                            {/* Auditoria da Parte Elétrica */}
+                            {(r.audit.eletrica.totalItens > 0 || r.audit.eletrica.temProblema) && (
+                              <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <Zap className="h-4 w-4 text-amber-500" />
+                                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                                      Auditoria da Parte Elétrica
+                                    </p>
+                                  </div>
+                                  <p className="font-mono text-[11px] text-slate-600 tabular-nums">
+                                    1,5mm²: <strong>{r.audit.eletrica.metrosCabo15} m</strong> · 2,5mm²:{' '}
+                                    <strong>{r.audit.eletrica.metrosCabo25} m</strong> · 4,0/6,0mm²:{' '}
+                                    <strong>{r.audit.eletrica.metrosCabo40Plus} m</strong> · Total:{' '}
+                                    <strong>{formatCurrencyBRL(r.audit.eletrica.valorTotal)}</strong>
+                                  </p>
+                                </div>
+                                {r.audit.eletrica.alertas.length > 0 ? (
+                                  <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                                    {r.audit.eletrica.alertas.map((al, i) => (
+                                      <div
+                                        key={i}
+                                        className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                                          al.severidade === 'critico'
+                                            ? 'border-rose-200 bg-rose-50 text-rose-900'
+                                            : 'border-amber-200 bg-amber-50 text-amber-900'
+                                        }`}
+                                      >
+                                        <p className="font-semibold">{al.titulo}</p>
+                                        <p className="mt-0.5 opacity-90">{al.detalhe}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className="mt-2 text-[11px] text-emerald-700">
+                                    Nenhum erro ou inconsistência elétrica detectada nos itens desta OS.
+                                  </p>
+                                )}
+                              </div>
+                            )}
 
                             <div className="mt-3 flex flex-wrap gap-2">
                               {r.morarBemUnit && (

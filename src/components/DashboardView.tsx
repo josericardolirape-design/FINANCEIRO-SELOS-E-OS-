@@ -433,13 +433,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {isEmpty && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
-          <h2 className="text-lg font-semibold text-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-8">
+          <h2 className="text-lg font-bold text-slate-950">
             Comece importando seus arquivos ou cadastrando uma obra
           </h2>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
             Todos os dados ficam salvos localmente no seu navegador (funciona offline
-            no celular) e podem ser sincronizados com o Google Drive da equipe a
+            no celular) e podem ser sincronizados com o Firebase Firestore da equipe a
             qualquer momento.
           </p>
           <div className="mt-5 flex flex-wrap gap-3">

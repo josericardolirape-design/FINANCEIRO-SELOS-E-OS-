@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Selos Integrado — Financeiro & Morar Bem PE",
-  "short_name": "SelosPE",
-  "description": "Plataforma unificada do Projeto Valores Selos, Otimizador Morar Bem PE, cálculo de fios elétricos, pesquisa de WC e sincronização offline com Google Drive.",
+  "name": "Análise Serviços OS e Adequação Financeira",
+  "short_name": "Análise OS",
+  "description": "Auditoria de serviços de OS em PDF e Excel por CPF, detecção de erros de cálculo, adequação financeira ao teto de R$ 16.200,00, controle de valor pago, inferência de cerâmica no WC e sincronização offline com Firebase Firestore.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

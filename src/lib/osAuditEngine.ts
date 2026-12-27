@@ -732,6 +732,27 @@ export interface CategorySummary {
   justificativaTop?: string;
 }
 
+export interface ElectricalAuditIssue {
+  severidade: 'critico' | 'alerta';
+  titulo: string;
+  detalhe: string;
+}
+
+export interface ElectricalAuditSummary {
+  totalItens: number;
+  valorTotal: number;
+  metrosCabo15: number;
+  metrosCabo25: number;
+  metrosCabo40Plus: number;
+  temChuveiro: boolean;
+  temQdcOuDisjuntor: boolean;
+  temPontosOuTomadas: boolean;
+  divergenciasEletricas: number;
+  errosCalculoEletrico: number;
+  alertas: ElectricalAuditIssue[];
+  temProblema: boolean;
+}
+
 export interface OsServiceAuditSummary {
   categorias: CategorySummary[];
   calculoPdf: CalcAuditResult | null;
@@ -742,7 +763,176 @@ export interface OsServiceAuditSummary {
   ceramicaWcJustificativa: string;
   omissaoCeramicaWc: boolean;
   custoCeramicaWcEstimado: number;
+  eletrica: ElectricalAuditSummary;
   temAlgumErroCalculo: boolean;
+}
+
+function isElectricalText(ctx: string): boolean {
+  return /\b(ELETRIC|CABO\s+DE?\s*COBRE|FIO\s+(?:FLEXIV|SOLIDO|COBRE)|DISJUNT|QUADRO\s+DE\s+DISTRIB|QDC|TOMADA|INTERRUPTOR|ELETRODUT|CONDUIT|LUMINAR|PONTO\s+DE\s+(?:LUZ|TOMADA)|CAIXA\s+4X2|CAIXA\s+4X4|DR\b|DPS\b|ATERRAMENTO|CHUVEIRO\s+ELETRIC)\b/.test(
+    ctx
+  );
+}
+
+function parseCableGauge(descN: string): '1.5' | '2.5' | '4.0+' | null {
+  if (/\b(?:CABO|FIO|CONDUTOR)\b/.test(descN) || /\bMM2\b|\bMM²\b/.test(descN)) {
+    if (/(?:^|[^\d])(?:4[.,]0|4|6[.,]0|6|10[.,]0|10)\s*(?:MM2|MM²|MM)\b/.test(descN)) {
+      return '4.0+';
+    }
+    if (/(?:^|[^\d])2[.,]5\s*(?:MM2|MM²|MM)\b/.test(descN)) {
+      return '2.5';
+    }
+    if (/(?:^|[^\d])1[.,]5\s*(?:MM2|MM²|MM)\b/.test(descN)) {
+      return '1.5';
+    }
+  }
+  return null;
+}
+
+export function auditarParteEletrica(
+  sourceItems: ServiceItem[],
+  divergenciasItens: ItemDivergence[],
+  calculoPdf: CalcAuditResult | null,
+  calculoExcel: CalcAuditResult | null,
+  unit?: MorarBemUnit
+): ElectricalAuditSummary {
+  let totalItens = 0;
+  let valorTotal = 0;
+  let metrosCabo15 = 0;
+  let metrosCabo25 = 0;
+  let metrosCabo40Plus = 0;
+  let temChuveiro = false;
+  let temQdcOuDisjuntor = false;
+  let temDisjuntorChuveiro = false;
+  let temPontosOuTomadas = false;
+
+  for (const it of sourceItems) {
+    const descN = norm(it.descricao);
+    const ctx = norm(`${it.categoria} ${it.descricao}`);
+    const isElec = isElectricalText(ctx);
+    const gauge = parseCableGauge(descN);
+
+    if (/\bCHUVEIRO\b/.test(descN)) {
+      temChuveiro = true;
+    }
+
+    if (!isElec && !gauge) continue;
+
+    totalItens += 1;
+    valorTotal += Number(it.valorTotal) || 0;
+
+    if (/\b(QDC|QUADRO\s+DE\s+DISTRIB|DISJUNTOR|DR\b|DPS\b|ATERRAMENTO)\b/.test(descN)) {
+      temQdcOuDisjuntor = true;
+      if (/\b(32\s*A|40\s*A|50\s*A|BIPOLAR|CHUVEIRO)\b/.test(descN)) {
+        temDisjuntorChuveiro = true;
+      }
+    }
+
+    if (/\b(TOMADA|INTERRUPTOR|PONTO\s+DE\s+LUZ|LUMINAR|LAMPADA|CAIXA\s+4X2)\b/.test(descN)) {
+      temPontosOuTomadas = true;
+    }
+
+    const un = norm(it.unidade);
+    const qtd = Number(it.quantidade) || 0;
+    if (gauge && (!un || un === 'M' || un === 'ML' || un === 'MT' || un === 'METRO' || un === 'METROS')) {
+      if (gauge === '1.5') metrosCabo15 += qtd;
+      else if (gauge === '2.5') metrosCabo25 += qtd;
+      else metrosCabo40Plus += qtd;
+    }
+  }
+
+  const divergenciasEletricas = divergenciasItens.filter((d) =>
+    isElectricalText(norm(d.descricao))
+  ).length;
+
+  const errosCalculoEletrico = [
+    ...(calculoPdf?.errosLinha || []),
+    ...(calculoExcel?.errosLinha || []),
+  ].filter((e) => isElectricalText(norm(e.descricao))).length;
+
+  const alertas: ElectricalAuditIssue[] = [];
+
+  if (errosCalculoEletrico > 0) {
+    alertas.push({
+      severidade: 'critico',
+      titulo: 'Erro de cálculo em item elétrico',
+      detalhe: `${errosCalculoEletrico} linha(s) elétrica(s) com Qtd × Unitário diferente do total informado.`,
+    });
+  }
+
+  if (divergenciasEletricas > 0) {
+    alertas.push({
+      severidade: 'critico',
+      titulo: 'Divergência PDF × Excel na elétrica',
+      detalhe: `${divergenciasEletricas} item(ns) elétrico(s) diferente(s) ou ausente(s) entre PDF e planilha.`,
+    });
+  }
+
+  if (temChuveiro && metrosCabo40Plus <= 0 && totalItens > 0) {
+    alertas.push({
+      severidade: 'critico',
+      titulo: 'Chuveiro sem cabo 4,0 / 6,0 mm²',
+      detalhe: 'Há chuveiro previsto na OS, mas nenhum metro de cabo dedicado (4,0/6,0 mm²) foi identificado.',
+    });
+  }
+
+  if (temChuveiro && !temDisjuntorChuveiro && totalItens > 0) {
+    alertas.push({
+      severidade: 'alerta',
+      titulo: 'Verificar disjuntor do chuveiro (32A/40A)',
+      detalhe: 'Não foi encontrado disjuntor de proteção compatível para circuito de chuveiro.',
+    });
+  }
+
+  if (temPontosOuTomadas && metrosCabo15 <= 0 && metrosCabo25 <= 0) {
+    alertas.push({
+      severidade: 'critico',
+      titulo: 'Pontos/tomadas sem fiação (1,5 ou 2,5 mm²)',
+      detalhe: 'Foram lançados pontos, tomadas ou interruptores sem metragem de cabo correspondente.',
+    });
+  }
+
+  if (totalItens >= 4 && !temQdcOuDisjuntor) {
+    alertas.push({
+      severidade: 'alerta',
+      titulo: 'Sem QDC / disjuntor identificado',
+      detalhe: 'Há vários itens elétricos na OS, mas nenhum quadro (QDC) ou disjuntor de proteção.',
+    });
+  }
+
+  // Comparação rápida com área do croqui (regra prática: ~2,2m de cabo 1,5 e ~5,5m de cabo 2,5 por m² de UH)
+  const areaUh = unit?.ambientes?.reduce((acc, a) => acc + (a.areaM2 || 0), 0) || 0;
+  if (areaUh >= 18 && totalItens > 0) {
+    const refTotal = areaUh * 6.5;
+    const orcTotal = metrosCabo15 + metrosCabo25 + metrosCabo40Plus;
+    if (orcTotal > 0 && orcTotal < refTotal * 0.45) {
+      alertas.push({
+        severidade: 'alerta',
+        titulo: 'Metragem de cabos abaixo do croqui',
+        detalhe: `Lançado ${orcTotal.toFixed(1)} m para ${areaUh.toFixed(1)} m² de área — conferir subdimensionamento na aba Fios.`,
+      });
+    } else if (orcTotal > refTotal * 1.9) {
+      alertas.push({
+        severidade: 'alerta',
+        titulo: 'Metragem de cabos muito acima do croqui',
+        detalhe: `Lançado ${orcTotal.toFixed(1)} m para ${areaUh.toFixed(1)} m² de área — conferir possível duplicidade.`,
+      });
+    }
+  }
+
+  return {
+    totalItens,
+    valorTotal: Number(valorTotal.toFixed(2)),
+    metrosCabo15: Number(metrosCabo15.toFixed(1)),
+    metrosCabo25: Number(metrosCabo25.toFixed(1)),
+    metrosCabo40Plus: Number(metrosCabo40Plus.toFixed(1)),
+    temChuveiro,
+    temQdcOuDisjuntor,
+    temPontosOuTomadas,
+    divergenciasEletricas,
+    errosCalculoEletrico,
+    alertas,
+    temProblema: alertas.length > 0,
+  };
 }
 
 export function auditarServicosUnidade(
@@ -761,6 +951,20 @@ export function auditarServicosUnidade(
       ceramicaWcJustificativa: '',
       omissaoCeramicaWc: false,
       custoCeramicaWcEstimado: 0,
+      eletrica: {
+        totalItens: 0,
+        valorTotal: 0,
+        metrosCabo15: 0,
+        metrosCabo25: 0,
+        metrosCabo40Plus: 0,
+        temChuveiro: false,
+        temQdcOuDisjuntor: false,
+        temPontosOuTomadas: false,
+        divergenciasEletricas: 0,
+        errosCalculoEletrico: 0,
+        alertas: [],
+        temProblema: false,
+      },
       temAlgumErroCalculo: false,
     };
   }
@@ -841,6 +1045,14 @@ export function auditarServicosUnidade(
     ? Number((areaPisoWc * unitPiso + areaParedeWc * unitParede).toFixed(2))
     : 0;
 
+  const eletrica = auditarParteEletrica(
+    sourceItems,
+    divergenciasItens,
+    calculoPdf,
+    calculoExcel,
+    unit
+  );
+
   return {
     categorias,
     calculoPdf,
@@ -851,6 +1063,7 @@ export function auditarServicosUnidade(
     ceramicaWcJustificativa: bestWcJust,
     omissaoCeramicaWc,
     custoCeramicaWcEstimado,
+    eletrica,
     temAlgumErroCalculo: Boolean(calculoPdf?.temErro || calculoExcel?.temErro),
   };
 }
