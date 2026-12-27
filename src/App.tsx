@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
-  FileSpreadsheet,
-  FileUp,
-  Ruler,
-  Bath,
+  FolderOpen,
+  Layers,
   BarChart3,
   Cloud,
   CheckCircle2,
@@ -45,10 +43,14 @@ import { googleSignIn, googleSignOut, initAuth } from './lib/googleAuth';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { DashboardView } from './components/DashboardView';
 import { ReconciliationView } from './components/ReconciliationView';
-import { SelosView } from './components/SelosView';
-import { MorarBemView } from './components/MorarBemView';
-import { WireCalculatorView } from './components/WireCalculatorView';
-import { WcSurveyView } from './components/WcSurveyView';
+import {
+  BibliotecaView,
+  type BibliotecaTab,
+} from './components/BibliotecaView';
+import {
+  QuantitativosView,
+  type QuantitativosTab,
+} from './components/QuantitativosView';
 import { ReportsView } from './components/ReportsView';
 import { SyncView } from './components/SyncView';
 import {
@@ -63,32 +65,28 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Visão Geral', shortLabel: 'Início', icon: LayoutDashboard },
+  { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
   { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
-  { id: 'selos', label: 'Valores Selos', shortLabel: 'Selos', icon: FileSpreadsheet },
-  { id: 'morar-bem', label: 'Morar Bem PE', shortLabel: 'Laudos', icon: FileUp },
-  { id: 'fios', label: 'Fios Elétricos', shortLabel: 'Fios', icon: Ruler },
-  { id: 'wc', label: 'Pesquisa WC', shortLabel: 'WC', icon: Bath },
+  { id: 'quantitativos', label: 'Quantitativos', shortLabel: 'Serviços', icon: Layers },
   { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: BarChart3 },
-  { id: 'sync', label: 'Offline & Nuvem', shortLabel: 'Nuvem', icon: Cloud },
+  { id: 'sync', label: 'Nuvem', shortLabel: 'Nuvem', icon: Cloud },
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
   dashboard: 'Análise Serviços OS e Adequação Financeira',
-  cruzamento: 'Análise Serviços OS e Adequação Financeira',
-  selos: 'Projeto Valores Selos',
-  'morar-bem': 'Otimizador Morar Bem PE',
-  fios: 'Fios Elétricos & Calibração',
-  wc: 'Pesquisa do WC',
+  biblioteca: 'Biblioteca de Arquivos & Laudos',
+  cruzamento: 'Auditoria OS & Adequação Financeira',
+  quantitativos: 'Quantitativos de Serviços',
   relatorios: 'Relatórios Comparativos',
-  sync: 'Banco Offline & Firestore',
+  sync: 'Nuvem & Backup',
 };
 
 const MOBILE_BOTTOM_TABS: AppRoute[] = [
   'dashboard',
-  'selos',
-  'morar-bem',
-  'fios',
-  'wc',
+  'biblioteca',
+  'cruzamento',
+  'quantitativos',
+  'sync',
 ];
 
 interface ToastState {
@@ -108,6 +106,8 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
+  const [bibliotecaTab, setBibliotecaTab] = useState<BibliotecaTab>('uploads');
+  const [quantTab, setQuantTab] = useState<QuantitativosTab>('servicos');
   const [activeWireUnitId, setActiveWireUnitId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [cloudSync, setCloudSync] = useState<{
@@ -483,9 +483,10 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
       updateDb({ selosRecords: [novo, ...db.selosRecords] });
-      showToast('UH adicionada em Projeto Valores Selos.', 'ok');
+      showToast('UH adicionada em Planilha Selos (Biblioteca).', 'ok');
     }
-    setRoute('selos');
+    setBibliotecaTab('selos');
+    setRoute('biblioteca');
   };
 
   const hasLocalRecords =
@@ -654,6 +655,60 @@ export default function App() {
                 onToast={showToast}
               />
             )}
+            {route === 'biblioteca' && (
+              <BibliotecaView
+                db={db}
+                initialTab={bibliotecaTab}
+                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+                  updateDb({ morarBemUnits })
+                }
+                onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
+                  updateDb({ selosRecords })
+                }
+                onUpdateSinapi={(
+                  sinapiBanco: Record<string, SinapiPriceEntry>
+                ) => updateDb({ sinapiBanco })}
+                onUpdateSinapiPorSelo={(
+                  sinapiPorSelo: Record<
+                    string,
+                    Record<string, SinapiPriceEntry>
+                  >
+                ) => updateDb({ sinapiPorSelo })}
+                onBatchImport={({
+                  selosRecords,
+                  morarBemUnits,
+                  sinapiBanco,
+                  sinapiPorSelo,
+                }) => {
+                  setDb((prev) => ({
+                    ...prev,
+                    selosRecords:
+                      selosRecords.length > 0
+                        ? [...selosRecords, ...prev.selosRecords]
+                        : prev.selosRecords,
+                    morarBemUnits:
+                      morarBemUnits.length > 0
+                        ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
+                        : prev.morarBemUnits,
+                    sinapiBanco,
+                    sinapiPorSelo,
+                    lastModified: new Date().toISOString(),
+                  }));
+                }}
+                onSendToWireCalc={(u) => {
+                  setActiveWireUnitId(u.id);
+                  setQuantTab('fios');
+                  setRoute('quantitativos');
+                  showToast(
+                    `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
+                    'info'
+                  );
+                }}
+                onLinkToSelos={handleLinkUnitToSelos}
+                onGoToAudit={() => setRoute('cruzamento')}
+                onToast={showToast}
+              />
+            )}
             {route === 'cruzamento' && (
               <ReconciliationView
                 db={db}
@@ -674,16 +729,27 @@ export default function App() {
                     lastModified: new Date().toISOString(),
                   }));
                 }}
-                onOpenMorarBem={() => setRoute('morar-bem')}
+                onOpenBiblioteca={() => {
+                  setBibliotecaTab('uploads');
+                  setRoute('biblioteca');
+                }}
+                onOpenMorarBem={() => {
+                  setBibliotecaTab('laudos');
+                  setRoute('biblioteca');
+                }}
                 onOpenFios={(u) => {
                   setActiveWireUnitId(u.id);
-                  setRoute('fios');
+                  setQuantTab('fios');
+                  setRoute('quantitativos');
                   showToast(
-                    `Croqui da UH "${u.cabecalho.selo}" carregado no cálculo de fios.`,
+                    `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
                     'info'
                   );
                 }}
-                onOpenWc={() => setRoute('wc')}
+                onOpenWc={() => {
+                  setQuantTab('wc');
+                  setRoute('quantitativos');
+                }}
                 onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
                   updateDb({ morarBemUnits })
                 }
@@ -699,67 +765,18 @@ export default function App() {
                 onToast={showToast}
               />
             )}
-            {route === 'selos' && (
-              <SelosView
-                records={db.selosRecords}
-                onChange={(selosRecords: SelosRecord[]) =>
-                  updateDb({ selosRecords })
-                }
-                onToast={showToast}
-              />
-            )}
-            {route === 'morar-bem' && (
-              <MorarBemView
-                units={db.morarBemUnits}
-                sinapiBanco={db.sinapiBanco}
-                sinapiPorSelo={db.sinapiPorSelo}
-                onChangeUnits={(morarBemUnits: MorarBemUnit[]) =>
-                  updateDb({ morarBemUnits })
-                }
-                onUpdateSinapi={(
-                  sinapiBanco: Record<string, SinapiPriceEntry>
-                ) => updateDb({ sinapiBanco })}
-                onUpdateSinapiPorSelo={(
-                  sinapiPorSelo: Record<
-                    string,
-                    Record<string, SinapiPriceEntry>
-                  >
-                ) => updateDb({ sinapiPorSelo })}
-                onSendToWireCalc={(u) => {
-                  setActiveWireUnitId(u.id);
-                  setRoute('fios');
-                  showToast(
-                    `Croqui da UH "${u.cabecalho.selo}" carregado no cálculo de fios.`,
-                    'info'
-                  );
-                }}
-                onLinkToSelos={handleLinkUnitToSelos}
-                onToast={showToast}
-              />
-            )}
-            {route === 'fios' && (
-              <WireCalculatorView
-                units={db.morarBemUnits}
-                activeUnitId={activeWireUnitId}
-                formula={db.wireFormula}
-                history={db.wireMeasurements}
+            {route === 'quantitativos' && (
+              <QuantitativosView
+                db={db}
+                initialTab={quantTab}
+                activeWireUnitId={activeWireUnitId}
                 onChangeFormula={(wireFormula: WireFormulaParams) =>
                   updateDb({ wireFormula })
                 }
                 onChangeHistory={(wireMeasurements: WireMeasurement[]) =>
                   updateDb({ wireMeasurements })
                 }
-                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
-                  updateDb({ morarBemUnits })
-                }
-                onToast={showToast}
-              />
-            )}
-            {route === 'wc' && (
-              <WcSurveyView
-                surveys={db.wcSurveys}
-                morarBemUnits={db.morarBemUnits}
-                onChange={(wcSurveys: WcSurveyRecord[]) =>
+                onChangeWcSurveys={(wcSurveys: WcSurveyRecord[]) =>
                   updateDb({ wcSurveys })
                 }
                 onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>

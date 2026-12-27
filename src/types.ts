@@ -1,10 +1,8 @@
 export type AppRoute =
   | 'dashboard'
+  | 'biblioteca'
   | 'cruzamento'
-  | 'selos'
-  | 'morar-bem'
-  | 'fios'
-  | 'wc'
+  | 'quantitativos'
   | 'relatorios'
   | 'sync';
 

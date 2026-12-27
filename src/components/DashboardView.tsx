@@ -445,27 +445,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="mt-5 flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('selos')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800"
-            >
-              <FileSpreadsheet className="h-4 w-4" />
-              <span>Importar Planilha Selos</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('morar-bem')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+              onClick={() => onNavigate('biblioteca')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0f1c3f] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-900"
             >
               <FileUp className="h-4 w-4" />
-              <span>Processar Laudo PDF</span>
+              <span>Abrir Biblioteca e Enviar Arquivos</span>
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('fios')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+              onClick={() => onNavigate('cruzamento')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            >
+              <GitCompareArrows className="h-4 w-4" />
+              <span>Auditoria OS & Teto</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('quantitativos')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
             >
               <Ruler className="h-4 w-4" />
-              <span>Calcular Fios por Croqui</span>
+              <span>Quantitativos de Serviços</span>
             </button>
           </div>
         </div>
@@ -475,108 +475,81 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <button
           type="button"
-          onClick={() => onNavigate('selos')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
+          onClick={() => onNavigate('biblioteca')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
         >
           <div>
             <div className="flex items-center justify-between">
-              <FileSpreadsheet className="h-5 w-5 text-blue-900" />
+              <FileUp className="h-5 w-5 text-[#0f1c3f]" />
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Projeto Valores Selos
+            <h3 className="mt-4 text-base font-bold text-slate-900">
+              Biblioteca (Uploads)
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Resumo de Valores, abas por município, Valores Detalhados (19
-              colunas), Coluna G Saldo e exportação Excel/PDF por núcleo.
+              Local único para enviar PDFs de OS, pastas de Excel individuais e a planilha consolidada de selos, além de editar laudos e croquis.
             </p>
           </div>
           <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            {db.selosRecords.length} registros · {stats.aIniciar} a iniciar
+            {db.morarBemUnits.length} PDF(s) · {db.selosRecords.length} reg. Selos
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigate('morar-bem')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
+          onClick={() => onNavigate('cruzamento')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
         >
           <div>
             <div className="flex items-center justify-between">
-              <FileUp className="h-5 w-5 text-blue-900" />
+              <GitCompareArrows className="h-5 w-5 text-[#0f1c3f]" />
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Otimizador Morar Bem PE
+            <h3 className="mt-4 text-base font-bold text-slate-900">
+              Auditoria OS & Teto
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Extração de laudos PDF, trava de teto R$ 16.200,00, complementos
-              SINAPI, memória de cálculo e croqui SVG editável.
+              Cruzamento PDF × Excel por CPF, erros de cálculo, alertas elétricos, omissão de cerâmica WC, valor pago e trava de R$ 16.200,00.
             </p>
           </div>
           <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            {db.morarBemUnits.length} UHs ·{' '}
-            {formatCurrencyBRL(stats.totalMbOriginal + stats.totalMbComp)}
+            Teto {formatCurrencyBRL(db.tetoPrograma || 16200)}
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigate('fios')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
+          onClick={() => onNavigate('quantitativos')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
         >
           <div>
             <div className="flex items-center justify-between">
-              <Ruler className="h-5 w-5 text-blue-900" />
+              <FileSpreadsheet className="h-5 w-5 text-[#0f1c3f]" />
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Fios Elétricos & Calibração
+            <h3 className="mt-4 text-base font-bold text-slate-900">
+              Quantitativos de Serviços
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Fórmula geométrica a partir das áreas do croqui e histórico de
-              medições reais para eliminar a diferença orçado × executado.
+              Todos os serviços unificados (fachada, coberta, elétrica, reboco, cerâmicas, forro, pintura e mais), fios elétricos e pesquisa do WC.
             </p>
           </div>
           <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            K1.5={db.wireFormula.k15.toFixed(2)} · K2.5={db.wireFormula.k25.toFixed(2)} · K4.0={db.wireFormula.k40.toFixed(2)}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('wc')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
-        >
-          <div>
-            <div className="flex items-center justify-between">
-              <Bath className="h-5 w-5 text-blue-900" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Pesquisa do WC
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Diagnóstico de banheiros por UH, checklist SINAPI PE, medidas e
-              verificação hidráulica e elétrica de chuveiro.
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            {db.wcSurveys.length} vistorias · {stats.wcPendentes} pendente(s)
+            11 categorias · {db.wcSurveys.length} vistorias WC
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('relatorios')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
         >
           <div>
             <div className="flex items-center justify-between">
-              <BarChart3 className="h-5 w-5 text-blue-900" />
+              <BarChart3 className="h-5 w-5 text-[#0f1c3f]" />
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
+            <h3 className="mt-4 text-base font-bold text-slate-900">
               Relatórios Comparativos
             </h3>
             <p className="mt-1 text-sm text-slate-600">
@@ -592,19 +565,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('sync')}
-          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300"
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
         >
           <div>
             <div className="flex items-center justify-between">
-              <Cloud className="h-5 w-5 text-blue-900" />
+              <Cloud className="h-5 w-5 text-[#0f1c3f]" />
               <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
             </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">
-              Offline, Firestore & Backup
+            <h3 className="mt-4 text-base font-bold text-slate-900">
+              Nuvem & Backup
             </h3>
             <p className="mt-1 text-sm text-slate-600">
               Cache offline no navegador, sincronização incremental por documento no
-              Firebase Firestore (sem Drive) e backup manual JSON.
+              Firebase Firestore e backup manual JSON.
             </p>
           </div>
           <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">

@@ -42,6 +42,7 @@ import { mesclarPrecosNoBancoPorSelo } from '../lib/sinapiDictionary';
 interface ReconciliationViewProps {
   db: AppDatabase;
   onChangeTetoPrograma: (novoTeto: number, aplicarNasUhs: boolean) => void;
+  onOpenBiblioteca: () => void;
   onOpenMorarBem: (unit: MorarBemUnit) => void;
   onOpenFios: (unit: MorarBemUnit) => void;
   onOpenWc: () => void;
@@ -120,6 +121,7 @@ const InlinePaidInput: React.FC<{
 export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   db,
   onChangeTetoPrograma,
+  onOpenBiblioteca,
   onOpenMorarBem,
   onOpenFios,
   onOpenWc,
@@ -394,33 +396,18 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={osFolderRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            multiple
-            className="hidden"
-            onChange={handleImportOsExcelFolder}
-            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
-          />
           <button
             type="button"
-            disabled={importingOsXls}
-            onClick={() => osFolderRef.current?.click()}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-            title="Importa pasta de planilhas Excel individuais de OS para auditoria item a item, SINAPI por Selo e cerâmica WC"
+            onClick={onOpenBiblioteca}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0f1c3f] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900 whitespace-nowrap shadow-xs"
           >
             <FolderUp className="h-4 w-4" />
-            <span>
-              {importingOsXls
-                ? importOsMsg || 'Auditando...'
-                : 'Importar OS Excel (Auditoria + WC)'}
-            </span>
+            <span>Enviar PDF / Excel na Biblioteca</span>
           </button>
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
             <span>Exportar Auditoria XLSX</span>
@@ -525,7 +512,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             </p>
             <FileWarning className="h-4 w-4 text-rose-500" />
           </div>
-          <p className="mt-2.5 font-mono text-xl font-bold text-slate-950 tabular-nums">
+          <p className="mt-2.5 font-mono text-lg font-bold text-slate-950 tabular-nums whitespace-nowrap">
             {summary.divergenciaCount} div. · {summary.comErroCalculoCount} erro(s)
           </p>
           <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
@@ -541,7 +528,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             </p>
             <Zap className="h-4 w-4 text-amber-500" />
           </div>
-          <p className="mt-2.5 font-mono text-xl font-bold text-amber-800 tabular-nums">
+          <p className="mt-2.5 font-mono text-lg font-bold text-amber-800 tabular-nums whitespace-nowrap">
             {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC
           </p>
           <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
@@ -635,7 +622,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             Nenhum dado para auditar ainda
           </p>
           <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-            Importe os laudos PDF na aba <strong>Morar Bem PE</strong> e as planilhas Excel em <strong>Valores Selos</strong> ou use <strong>Importar OS Excel (Auditoria + WC)</strong> acima.
+            Envie seus laudos PDF e planilhas Excel na aba <strong>Biblioteca</strong> para auditar serviços, erros de cálculo, elétrica, cerâmica do WC e risco de estouro.
           </p>
         </div>
       ) : (
