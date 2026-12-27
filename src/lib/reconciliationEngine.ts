@@ -409,8 +409,9 @@ export function gerarCruzamentoCompleto(
 
     const excelRec = match?.rec;
     const osXls = unit.osExcelSnapshot;
+    const hasPdf = Boolean(unit.nomeArquivoPdf) || unit.itens.length > 0;
     const hasExcel = Boolean(excelRec || osXls);
-    const valorPdf = Number(unit.valorOriginal.toFixed(2));
+    const valorPdf = hasPdf ? Number(unit.valorOriginal.toFixed(2)) : 0;
     // Prioriza total real calculado do Excel OS individual se importado
     const valorExcel = osXls
       ? Number(osXls.totalCalculado.toFixed(2))
@@ -418,11 +419,13 @@ export function gerarCruzamentoCompleto(
         ? Number(excelRec.valorOrcado.toFixed(2))
         : 0;
     const valorMedido = excelRec ? Number(excelRec.valorMedido.toFixed(2)) : 0;
-    const diff = hasExcel ? Number((valorPdf - valorExcel).toFixed(2)) : 0;
+    const diff = hasPdf && hasExcel ? Number((valorPdf - valorExcel).toFixed(2)) : 0;
 
     let status: ReconciliationStatus = 'so_pdf';
-    if (hasExcel) {
+    if (hasPdf && hasExcel) {
       status = Math.abs(diff) <= 0.5 ? 'bateu' : 'divergencia';
+    } else if (!hasPdf && hasExcel) {
+      status = 'so_excel';
     }
 
     const wcSurvey = findMatchingWcSurvey(unit, excelRec, db.wcSurveys);
@@ -449,10 +452,13 @@ export function gerarCruzamentoCompleto(
     const acrescimoWcTotal = Number(
       Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado).toFixed(2)
     );
-    const valorBase =
-      audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
+    const valorBase = hasPdf
+      ? audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
         ? audit.calculoPdf.somaRealItens
-        : valorPdf;
+        : valorPdf
+      : audit.calculoExcel && audit.calculoExcel.somaRealItens > 0
+        ? audit.calculoExcel.somaRealItens
+        : valorExcel;
     const valorEstimadoPosAnalise = Number(
       (valorBase + acrescimoWcTotal + ajusteFiosLiquido).toFixed(2)
     );
@@ -496,7 +502,7 @@ export function gerarCruzamentoCompleto(
       nucleo: unit.cabecalho.poligonal || excelRec?.nucleo || '—',
       status,
       matchMethod: matchMethodLabel,
-      hasPdf: true,
+      hasPdf,
       hasExcel,
       valorPdfOriginal: valorPdf,
       valorExcelOrcado: valorExcel,

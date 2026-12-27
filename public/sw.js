@@ -1,4 +1,4 @@
-const CACHE_NAME = 'selos-integrado-v1';
+const CACHE_NAME = 'analise-os-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

@@ -18,10 +18,12 @@ import {
 import type {
   AppDatabase,
   MorarBemUnit,
+  OsExcelSnapshot,
   SelosRecord,
   SinapiPriceEntry,
+  WcExcelAnalysis,
 } from '../types';
-import { formatCurrencyBRL } from '../lib/db';
+import { formatCurrencyBRL, uid } from '../lib/db';
 import {
   coletarArquivosDoDrop,
   filtrarArquivosDuplicados,
@@ -33,10 +35,15 @@ import {
 } from '../lib/fileCollector';
 import { importarPlanilhaSelos } from '../lib/selosEngine';
 import {
+  formatarCpf,
   formatarSeloUhCodigo,
+  mesclarUnidadesMorarBem,
   processarLaudoPdf,
 } from '../lib/morarBemEngine';
-import { mesclarPrecosNoBancoPorSelo } from '../lib/sinapiDictionary';
+import {
+  criarAmbientesPadraoUh,
+  mesclarPrecosNoBancoPorSelo,
+} from '../lib/sinapiDictionary';
 import { importarOsExcelIndividual } from '../lib/osAuditEngine';
 import { MorarBemView } from './MorarBemView';
 import { SelosView } from './SelosView';
@@ -53,6 +60,7 @@ interface UploadProgressState {
   duplicates: number;
   errors: number;
   skippedNames: string[];
+  errorMessages: string[];
   finishedAt: string | null;
 }
 
@@ -82,6 +90,66 @@ function selosRecordKey(r: SelosRecord): string {
   return `${doc.toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
 }
 
+function criarUnidadeDeOsExcel(
+  snapshot: OsExcelSnapshot,
+  wcAnalysis: WcExcelAnalysis,
+  tetoPrograma: number
+): MorarBemUnit {
+  const baseVal =
+    snapshot.totalCalculado > 0
+      ? snapshot.totalCalculado
+      : snapshot.totalReportado;
+  const seloCodigo = (snapshot.seloUh || '').trim().toUpperCase();
+  const seloMatch = seloCodigo.match(/^([A-Z]{1,3})(\d+)$/);
+  const quadra = seloMatch ? seloMatch[1] : seloCodigo || '—';
+  const uh = seloMatch ? String(Number.parseInt(seloMatch[2], 10)) : '—';
+  const now = new Date().toISOString();
+
+  return {
+    id: uid('uh-xls'),
+    nomeArquivoPdf: '',
+    cabecalho: {
+      selo: seloCodigo || snapshot.arquivo.replace(/\.(xlsx|xls|csv)$/i, ''),
+      poligonal: '—',
+      setor: '—',
+      quadra,
+      unidadeHabitacional: uh,
+      proprietario: snapshot.proprietario || 'Beneficiário (OS Excel)',
+      cpf: snapshot.cpfLimpo ? formatarCpf(snapshot.cpfLimpo) : 'Não informado',
+      cpfLimpo: snapshot.cpfLimpo || '',
+      rg: '',
+      telefone: '',
+      bairro: '',
+      cidade: '—',
+      estado: 'PE',
+      endereco: '',
+      cep: '',
+      diagnosticoInicial:
+        Math.abs(snapshot.erroSoma) > 0.5
+          ? 'Divergência de soma detectada na planilha OS Excel.'
+          : 'Carregado via planilha OS Excel.',
+      diagnosticoWc: wcAnalysis.temCeramicaWc
+        ? 'existente_com_reforma'
+        : 'ausente',
+      valorTotalLaudo: Number(baseVal.toFixed(2)),
+      auditoriaReconciliacao:
+        Math.abs(snapshot.erroSoma) > 0.5
+          ? `Divergência de soma na planilha OS Excel (dif. R$ ${snapshot.erroSoma.toFixed(2)}).`
+          : `Carregado pela planilha OS Excel (${snapshot.itens.length} itens). Envie o PDF para cruzar item a item.`,
+    },
+    limiteOrcamento: tetoPrograma || 16200,
+    valorOriginal: Number(baseVal.toFixed(2)),
+    saldoInicial: Number(Math.max(0, (tetoPrograma || 16200) - baseVal).toFixed(2)),
+    itens: [],
+    complementos: [],
+    ambientes: criarAmbientesPadraoUh(),
+    osExcelSnapshot: snapshot,
+    wcAnaliseExcel: wcAnalysis,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 const IMPORTED_SELOS_FILES_KEY = 'analise_os_imported_selos_files_v1';
 
 function loadImportedSelosFileKeys(): Set<string> {
@@ -97,7 +165,10 @@ function loadImportedSelosFileKeys(): Set<string> {
 
 function saveImportedSelosFileKeys(keys: Set<string>) {
   try {
-    localStorage.setItem(IMPORTED_SELOS_FILES_KEY, JSON.stringify(Array.from(keys).slice(-500)));
+    localStorage.setItem(
+      IMPORTED_SELOS_FILES_KEY,
+      JSON.stringify(Array.from(keys).slice(-500))
+    );
   } catch {
     // ignore storage quota errors
   }
@@ -133,14 +204,15 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   const [blockDuplicates, setBlockDuplicates] = useState(true);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [showSkippedList, setShowSkippedList] = useState(false);
+  const [showErrorList, setShowErrorList] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [search, setSearch] = useState('');
 
   const isBusy = Boolean(progress?.active);
 
-  const getExistingPdfKeys = () => {
+  const getExistingPdfKeys = (units: MorarBemUnit[]) => {
     const keys = new Set<string>();
-    for (const u of db.morarBemUnits) {
+    for (const u of units) {
       if (u.nomeArquivoPdf) {
         keys.add(normalizarNomeBaseArquivo(u.nomeArquivoPdf));
       }
@@ -148,9 +220,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     return keys;
   };
 
-  const getExistingOsExcelKeys = () => {
+  const getExistingOsExcelKeys = (units: MorarBemUnit[]) => {
     const keys = new Set<string>();
-    for (const u of db.morarBemUnits) {
+    for (const u of units) {
       if (u.osExcelSnapshot?.arquivo) {
         keys.add(normalizarNomeBaseArquivo(u.osExcelSnapshot.arquivo));
       }
@@ -179,16 +251,40 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     };
   };
 
-  const handleImportPdfs = async (files: File[]) => {
+  const handleImportPdfs = async (
+    files: File[],
+    seedUnits?: MorarBemUnit[],
+    seedBanco?: Record<string, SinapiPriceEntry>,
+    seedPorSelo?: Record<string, Record<string, SinapiPriceEntry>>,
+    skipCommit?: boolean
+  ): Promise<{
+    units: MorarBemUnit[];
+    sinapiBanco: Record<string, SinapiPriceEntry>;
+    sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>>;
+    importedCount: number;
+  }> => {
+    const baseUnits = seedUnits ?? db.morarBemUnits;
+    const nextBanco: Record<string, SinapiPriceEntry> = {
+      ...(seedBanco ?? db.sinapiBanco),
+    };
+    let nextPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
+      ...(seedPorSelo ?? db.sinapiPorSelo ?? {}),
+    };
+
     const pdfs = files.filter(isPdfFile);
     if (pdfs.length === 0) {
       onToast('Nenhum arquivo PDF válido encontrado.', 'info');
-      return;
+      return {
+        units: baseUnits,
+        sinapiBanco: nextBanco,
+        sinapiPorSelo: nextPorSelo,
+        importedCount: 0,
+      };
     }
 
     const { toProcess, dupCount, skippedNames } = prepareFilesWithDedup(
       pdfs,
-      getExistingPdfKeys()
+      getExistingPdfKeys(baseUnits)
     );
 
     if (toProcess.length === 0) {
@@ -202,16 +298,23 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         duplicates: dupCount,
         errors: 0,
         skippedNames,
+        errorMessages: [],
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
       onToast(
         `Todos os ${dupCount} PDF(s) selecionados já estavam importados ou eram versões duplicadas.`,
         'info'
       );
-      return;
+      return {
+        units: baseUnits,
+        sinapiBanco: nextBanco,
+        sinapiPorSelo: nextPorSelo,
+        importedCount: 0,
+      };
     }
 
     setShowSkippedList(false);
+    setShowErrorList(false);
     setProgress({
       active: true,
       label: 'Importando Laudos OS em PDF',
@@ -222,14 +325,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       duplicates: dupCount,
       errors: 0,
       skippedNames,
+      errorMessages: [],
       finishedAt: null,
     });
 
-    const nextUnits: MorarBemUnit[] = [];
-    const nextBanco: Record<string, SinapiPriceEntry> = { ...db.sinapiBanco };
-    let nextPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
-      ...(db.sinapiPorSelo || {}),
-    };
+    const newPdfUnits: MorarBemUnit[] = [];
+    const errorMessages: string[] = [];
     let ok = 0;
     let fail = 0;
 
@@ -253,7 +354,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             nextBanco,
             nextPorSelo
           );
-          nextUnits.push(unit);
+          newPdfUnits.push(unit);
           nextPorSelo = mesclarPrecosNoBancoPorSelo(
             nextPorSelo,
             seloChave,
@@ -265,15 +366,26 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }
           });
           ok += 1;
-        } catch {
+        } catch (err) {
           fail += 1;
+          const msg =
+            err instanceof Error ? err.message : 'Erro desconhecido ao ler PDF';
+          console.error('[Biblioteca PDF]', f.name, err);
+          if (errorMessages.length < 30) {
+            errorMessages.push(`${f.name}: ${msg}`);
+          }
         }
       }
 
-      if (nextUnits.length > 0) {
+      const mergedUnits =
+        newPdfUnits.length > 0
+          ? mesclarUnidadesMorarBem(baseUnits, newPdfUnits)
+          : baseUnits;
+
+      if (!skipCommit && newPdfUnits.length > 0) {
         onBatchImport({
           selosRecords: [],
-          morarBemUnits: nextUnits,
+          morarBemUnits: newPdfUnits,
           sinapiBanco: nextBanco,
           sinapiPorSelo: nextPorSelo,
         });
@@ -289,6 +401,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         duplicates: dupCount,
         errors: fail,
         skippedNames,
+        errorMessages,
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
 
@@ -296,21 +409,41 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       if (dupCount > 0) parts.push(`${dupCount} duplicado(s) ignorado(s)`);
       if (fail > 0) parts.push(`${fail} erro(s)`);
       onToast(`PDFs: ${parts.join(' · ')}.`, ok > 0 ? 'ok' : 'err');
-    } catch {
+
+      return {
+        units: mergedUnits,
+        sinapiBanco: nextBanco,
+        sinapiPorSelo: nextPorSelo,
+        importedCount: ok,
+      };
+    } catch (err) {
+      console.error('[Biblioteca PDF Batch]', err);
       setProgress((prev) => (prev ? { ...prev, active: false } : prev));
+      return {
+        units: baseUnits,
+        sinapiBanco: nextBanco,
+        sinapiPorSelo: nextPorSelo,
+        importedCount: ok,
+      };
     }
   };
 
-  const handleImportOsExcel = async (files: File[]) => {
+  const handleImportOsExcel = async (
+    files: File[],
+    seedUnits?: MorarBemUnit[],
+    seedPorSelo?: Record<string, Record<string, SinapiPriceEntry>>,
+    seedBanco?: Record<string, SinapiPriceEntry>
+  ) => {
     const xlsFiles = files.filter(isExcelOrCsvFile);
     if (xlsFiles.length === 0) {
       onToast('Nenhuma planilha Excel/CSV encontrada.', 'info');
       return;
     }
 
+    const baseUnits = seedUnits ?? db.morarBemUnits;
     const { toProcess, dupCount, skippedNames } = prepareFilesWithDedup(
       xlsFiles,
-      getExistingOsExcelKeys()
+      getExistingOsExcelKeys(baseUnits)
     );
 
     if (toProcess.length === 0) {
@@ -324,6 +457,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         duplicates: dupCount,
         errors: 0,
         skippedNames,
+        errorMessages: [],
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
       onToast(
@@ -334,6 +468,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     }
 
     setShowSkippedList(false);
+    setShowErrorList(false);
     setProgress({
       active: true,
       label: 'Auditando Planilhas OS em Excel',
@@ -344,16 +479,21 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       duplicates: dupCount,
       errors: 0,
       skippedNames,
+      errorMessages: [],
       finishedAt: null,
     });
 
-    const nextUnits = db.morarBemUnits.map((u) => ({ ...u }));
-    let nextPorSelo = { ...(db.sinapiPorSelo || {}) };
+    const nextUnits = baseUnits.map((u) => ({ ...u }));
+    let nextPorSelo = { ...(seedPorSelo ?? db.sinapiPorSelo ?? {}) };
+    const nextBanco = { ...(seedBanco ?? db.sinapiBanco) };
+    const errorMessages: string[] = [];
     let matched = 0;
+    let createdFromExcel = 0;
     let errosCalc = 0;
     let comCeramica = 0;
     let fail = 0;
     let changed = false;
+    const teto = db.tetoPrograma || 16200;
 
     try {
       for (let i = 0; i < toProcess.length; i++) {
@@ -364,7 +504,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 ...prev,
                 currentFile: f.name,
                 done: i,
-                imported: matched,
+                imported: matched + createdFromExcel,
                 errors: fail,
               }
             : prev
@@ -372,6 +512,17 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         try {
           const { snapshot, wcAnalysis, sinapiEntries } =
             await importarOsExcelIndividual(f);
+
+          if (snapshot.itens.length === 0 && snapshot.totalReportado <= 0) {
+            fail += 1;
+            if (errorMessages.length < 30) {
+              errorMessages.push(
+                `${f.name}: tabela de serviços/valores não identificada.`
+              );
+            }
+            continue;
+          }
+
           if (Math.abs(snapshot.erroSoma) > 0.5) errosCalc += 1;
           if (wcAnalysis.temCeramicaWc) comCeramica += 1;
 
@@ -417,46 +568,71 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }
             matched += 1;
             changed = true;
-          } else if (sinapiEntries.length > 0 && snapshot.seloUh) {
-            nextPorSelo = mesclarPrecosNoBancoPorSelo(
-              nextPorSelo,
-              snapshot.seloUh,
-              sinapiEntries
-            );
+          } else {
+            // Cria unidade diretamente a partir da planilha OS Excel para liberar
+            // avaliação financeira, auditoria elétrica/WC e quantitativos mesmo sem PDF!
+            const novaUnit = criarUnidadeDeOsExcel(snapshot, wcAnalysis, teto);
+            nextUnits.unshift(novaUnit);
+            const seloKey = novaUnit.cabecalho.selo || snapshot.seloUh || 'GERAL';
+            if (sinapiEntries.length > 0) {
+              nextPorSelo = mesclarPrecosNoBancoPorSelo(
+                nextPorSelo,
+                seloKey,
+                sinapiEntries
+              );
+            }
+            createdFromExcel += 1;
             changed = true;
           }
-        } catch {
+        } catch (err) {
           fail += 1;
+          const msg =
+            err instanceof Error ? err.message : 'Erro desconhecido ao ler Excel';
+          console.error('[Biblioteca OS Excel]', f.name, err);
+          if (errorMessages.length < 30) {
+            errorMessages.push(`${f.name}: ${msg}`);
+          }
         }
       }
 
       if (changed) {
-        onUpdateUnits(nextUnits);
-        onUpdateSinapiPorSelo(nextPorSelo);
+        onBatchImport({
+          selosRecords: [],
+          morarBemUnits: nextUnits,
+          sinapiBanco: nextBanco,
+          sinapiPorSelo: nextPorSelo,
+        });
       }
 
+      const totalOk = matched + createdFromExcel;
       setProgress({
         active: false,
         label: 'Planilhas OS em Excel',
         currentFile: '',
         total: toProcess.length,
         done: toProcess.length,
-        imported: matched,
+        imported: totalOk,
         duplicates: dupCount,
         errors: fail,
         skippedNames,
+        errorMessages,
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
 
-      const parts = [
-        `${matched} vinculada(s) por CPF/Selo`,
-        `${errosCalc} erro(s) soma`,
-        `${comCeramica} c/ cerâm. WC`,
-      ];
+      const parts = [];
+      if (matched > 0) parts.push(`${matched} vinculada(s) a PDF`);
+      if (createdFromExcel > 0)
+        parts.push(`${createdFromExcel} criada(s) do Excel`);
+      if (errosCalc > 0) parts.push(`${errosCalc} erro(s) soma`);
+      if (comCeramica > 0) parts.push(`${comCeramica} c/ cerâm. WC`);
       if (dupCount > 0) parts.push(`${dupCount} duplicado(s) ignorado(s)`);
-      if (fail > 0) parts.push(`${fail} erro(s) leitura`);
-      onToast(`OS Excel: ${parts.join(' · ')}.`, matched > 0 ? 'ok' : 'info');
-    } catch {
+      if (fail > 0) parts.push(`${fail} erro(s)`);
+      onToast(
+        `OS Excel: ${parts.join(' · ') || 'nenhuma planilha válida'}.`,
+        totalOk > 0 ? 'ok' : 'err'
+      );
+    } catch (err) {
+      console.error('[Biblioteca OS Excel Batch]', err);
       setProgress((prev) => (prev ? { ...prev, active: false } : prev));
     }
   };
@@ -485,6 +661,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         duplicates: dupCount,
         errors: 0,
         skippedNames,
+        errorMessages: [],
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
       onToast(
@@ -495,6 +672,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     }
 
     setShowSkippedList(false);
+    setShowErrorList(false);
     setProgress({
       active: true,
       label: 'Importando Planilha Consolidada Selos',
@@ -505,11 +683,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       duplicates: dupCount,
       errors: 0,
       skippedNames,
+      errorMessages: [],
       finishedAt: null,
     });
 
     const existingRowKeys = new Set(db.selosRecords.map(selosRecordKey));
     const newSelos: SelosRecord[] = [];
+    const errorMessages: string[] = [];
     let dupRows = 0;
     let fail = 0;
     let okFiles = 0;
@@ -542,9 +722,22 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }
             importedKeys.add(normalizarNomeBaseArquivo(f.name));
             okFiles += 1;
+          } else {
+            fail += 1;
+            if (errorMessages.length < 30) {
+              errorMessages.push(
+                `${f.name}: nenhuma linha financeira consolidada reconhecida. Se for OS individual, use o cartão "2. Planilhas OS em Excel".`
+              );
+            }
           }
-        } catch {
+        } catch (err) {
           fail += 1;
+          const msg =
+            err instanceof Error ? err.message : 'Erro desconhecido ao ler planilha';
+          console.error('[Biblioteca Selos Excel]', f.name, err);
+          if (errorMessages.length < 30) {
+            errorMessages.push(`${f.name}: ${msg}`);
+          }
         }
       }
 
@@ -574,6 +767,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           dupRows > 0
             ? [...skippedNames, `${dupRows} linha(s) duplicada(s) ignorada(s)`]
             : skippedNames,
+        errorMessages,
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
 
@@ -581,8 +775,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       if (dupCount > 0) parts.push(`${dupCount} arq. duplicado(s)`);
       if (dupRows > 0) parts.push(`${dupRows} linha(s) já existente(s)`);
       if (fail > 0) parts.push(`${fail} erro(s)`);
-      onToast(`Selos Excel: ${parts.join(' · ')}.`, newSelos.length > 0 ? 'ok' : 'info');
-    } catch {
+      onToast(
+        `Selos Excel: ${parts.join(' · ')}.`,
+        newSelos.length > 0 ? 'ok' : 'err'
+      );
+    } catch (err) {
+      console.error('[Biblioteca Selos Batch]', err);
       setProgress((prev) => (prev ? { ...prev, active: false } : prev));
     }
   };
@@ -593,30 +791,50 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       onToast('Nenhum arquivo Excel (.xlsx, .xls, .csv) ou PDF encontrado.', 'info');
       return;
     }
+
+    let currentUnits = db.morarBemUnits;
+    let currentBanco = db.sinapiBanco;
+    let currentPorSelo = db.sinapiPorSelo || {};
+
+    // Passa o resultado fresco de PDFs diretamente para o processamento de OS Excel
+    // evitando estado React obsoleto no mesmo lote!
     if (pdfFiles.length > 0) {
-      await handleImportPdfs(pdfFiles);
+      const pdfRes = await handleImportPdfs(
+        pdfFiles,
+        currentUnits,
+        currentBanco,
+        currentPorSelo,
+        excelFiles.length > 0 // só grava no final junto com Excel se houver Excel
+      );
+      currentUnits = pdfRes.units;
+      currentBanco = pdfRes.sinapiBanco;
+      currentPorSelo = pdfRes.sinapiPorSelo;
     }
+
     if (excelFiles.length > 0) {
-      if (excelFiles.length >= 3) {
-        await handleImportOsExcel(excelFiles);
-      } else {
-        await handleImportSelosExcel(excelFiles);
-      }
+      await handleImportOsExcel(
+        excelFiles,
+        currentUnits,
+        currentPorSelo,
+        currentBanco
+      );
     }
+
     if (ignoredCount > 0) {
       onToast(`${ignoredCount} arquivo(s) não suportado(s) ignorado(s).`, 'info');
     }
   };
 
   const stats = useMemo(() => {
-    const totalPdfs = db.morarBemUnits.length;
+    const totalPdfs = db.morarBemUnits.filter((u) => Boolean(u.nomeArquivoPdf)).length;
+    const totalUnits = db.morarBemUnits.length;
     const comOsExcel = db.morarBemUnits.filter((u) => Boolean(u.osExcelSnapshot)).length;
     const comErroSoma = db.morarBemUnits.filter(
       (u) => u.osExcelSnapshot && Math.abs(u.osExcelSnapshot.erroSoma) > 0.5
     ).length;
     const totalSelos = db.selosRecords.length;
     const selosComPreco = Object.keys(db.sinapiPorSelo || {}).length;
-    return { totalPdfs, comOsExcel, comErroSoma, totalSelos, selosComPreco };
+    return { totalPdfs, totalUnits, comOsExcel, comErroSoma, totalSelos, selosComPreco };
   }, [db.morarBemUnits, db.selosRecords, db.sinapiPorSelo]);
 
   const filteredUnits = useMemo(() => {
@@ -834,17 +1052,15 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 )}
               </div>
 
-              {/* Barra visual */}
               <div className="mt-3.5 h-3 w-full overflow-hidden rounded-full bg-slate-100">
                 <div
                   className={`h-full rounded-full transition-all duration-200 ${
-                    progress.active ? 'bg-[#0f1c3f]' : 'bg-emerald-600'
+                    progress.active ? 'bg-[#0f1c3f]' : progress.errors > 0 && progress.imported === 0 ? 'bg-rose-600' : 'bg-emerald-600'
                   }`}
                   style={{ width: `${Math.max(progress.active ? 3 : 0, pct)}%` }}
                 />
               </div>
 
-              {/* Contadores */}
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs tabular-nums">
                 <span className="text-slate-700">
                   Processados: <strong>{progress.done}/{progress.total}</strong>
@@ -862,7 +1078,32 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 )}
               </div>
 
-              {/* Lista expansível de duplicados bloqueados */}
+              {progress.errorMessages.length > 0 && (
+                <div className="mt-3 border-t border-slate-100 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowErrorList((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-800 hover:text-rose-950"
+                  >
+                    <span>
+                      {showErrorList ? 'Ocultar' : 'Ver'} detalhes dos erros ({progress.errorMessages.length})
+                    </span>
+                    {showErrorList ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {showErrorList && (
+                    <ul className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 space-y-1 text-[11px] text-rose-950 font-mono">
+                      {progress.errorMessages.map((m, i) => (
+                        <li key={i}>• {m}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               {progress.skippedNames.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-2.5">
                   <button
@@ -943,7 +1184,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   2. Planilhas OS em Excel
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Lê centenas de planilhas individuais de OS para cruzar item a item com o PDF, achar erros de cálculo, elétrica e cerâmica do WC.
+                  Lê planilhas individuais de OS (mesmo sem PDF!) para avaliar financeiro, achar erros de cálculo, elétrica e cerâmica do WC.
                 </p>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2">
@@ -1055,9 +1296,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">OS Excel Vinculadas</p>
+              <p className="text-xs font-medium text-slate-500">OS Excel Carregadas</p>
               <p className="mt-1 font-mono text-xl font-bold text-emerald-800 tabular-nums">
-                {stats.comOsExcel} / {stats.totalPdfs}
+                {stats.comOsExcel} / {stats.totalUnits}
               </p>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 {stats.comErroSoma} com erro de soma detectado
@@ -1118,6 +1359,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredUnits.slice(0, 120).map((u) => {
+                      const hasPdf = Boolean(u.nomeArquivoPdf);
                       const hasXls = Boolean(u.osExcelSnapshot);
                       const erroSoma =
                         u.osExcelSnapshot && Math.abs(u.osExcelSnapshot.erroSoma) > 0.5;
@@ -1135,10 +1377,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             {u.cabecalho.proprietario || '—'}
                           </td>
                           <td className="px-3 py-2.5 text-slate-600">
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              {u.itens.length} itens
-                            </span>
+                            {hasPdf ? (
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {u.itens.length} itens
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Só Excel</span>
+                            )}
                           </td>
                           <td className="px-3 py-2.5">
                             {hasXls ? (
@@ -1158,7 +1404,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900">
-                            {formatCurrencyBRL(u.valorOriginal)}
+                            {hasPdf ? formatCurrencyBRL(u.valorOriginal) : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
                             {u.osExcelSnapshot

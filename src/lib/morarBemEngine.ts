@@ -1614,18 +1614,51 @@ export function mesclarUnidadesMorarBem(
   for (const nova of novas) {
     const cpfN = nova.cabecalho.cpfLimpo;
     const arqN = (nova.nomeArquivoPdf || '').trim().toLowerCase();
+    const seloN = formatarSeloUhCodigo(
+      nova.cabecalho.selo || nova.cabecalho.quadra,
+      nova.cabecalho.unidadeHabitacional,
+      nova.nomeArquivoPdf
+    ).toUpperCase();
     const idx = result.findIndex((ex) => {
       if (cpfN && cpfN.length === 11 && ex.cabecalho.cpfLimpo === cpfN) return true;
       if (arqN && (ex.nomeArquivoPdf || '').trim().toLowerCase() === arqN) return true;
+      if (seloN && seloN !== '—') {
+        const exSelo = formatarSeloUhCodigo(
+          ex.cabecalho.selo || ex.cabecalho.quadra,
+          ex.cabecalho.unidadeHabitacional,
+          ex.nomeArquivoPdf
+        ).toUpperCase();
+        if (exSelo === seloN) return true;
+      }
       return false;
     });
     if (idx >= 0) {
-      result[idx] = {
-        ...nova,
-        id: result[idx].id,
-        createdAt: result[idx].createdAt,
-        updatedAt: new Date().toISOString(),
-      };
+      const ex = result[idx];
+      const novaIsExcelOnly = !nova.nomeArquivoPdf && Boolean(nova.osExcelSnapshot);
+      const exHasPdf = Boolean(ex.nomeArquivoPdf) && ex.itens.length > 0;
+      if (novaIsExcelOnly && exHasPdf) {
+        // Anexa snapshot Excel OS sem apagar dados extraídos do PDF
+        result[idx] = {
+          ...ex,
+          osExcelSnapshot: nova.osExcelSnapshot,
+          wcAnaliseExcel: nova.wcAnaliseExcel || ex.wcAnaliseExcel,
+          valorPago: ex.valorPago ?? nova.valorPago,
+          dataPagamento: ex.dataPagamento || nova.dataPagamento,
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        // Novo PDF substitui dados do PDF mas preserva snapshot Excel OS e pagamentos já lançados
+        result[idx] = {
+          ...nova,
+          id: ex.id,
+          createdAt: ex.createdAt,
+          osExcelSnapshot: nova.osExcelSnapshot || ex.osExcelSnapshot,
+          wcAnaliseExcel: nova.wcAnaliseExcel || ex.wcAnaliseExcel,
+          valorPago: nova.valorPago ?? ex.valorPago,
+          dataPagamento: nova.dataPagamento || ex.dataPagamento,
+          updatedAt: new Date().toISOString(),
+        };
+      }
     } else {
       result.unshift(nova);
     }
