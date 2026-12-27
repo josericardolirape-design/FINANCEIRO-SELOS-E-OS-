@@ -134,3 +134,103 @@ export const FOLDER_INPUT_ATTRS: Record<string, string> = {
   directory: '',
   mozdirectory: '',
 };
+
+/** Remove caminho, extensão, acentos e sufixos de cópia/versão: "(1)", "(2)", "- cópia", "_copy", "_v2". */
+export function normalizarNomeBaseArquivo(fileName: string): string {
+  const baseOnly = String(fileName || '')
+    .split(/[\\/]/)
+    .pop() || '';
+  const withoutExt = baseOnly.replace(/\.(xlsx|xls|csv|pdf)$/i, '');
+  let cleaned = withoutExt
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  // Remove sufixos repetidos em loop (ex: "arquivo - copia (2)" -> "arquivo")
+  let prev = '';
+  while (cleaned !== prev) {
+    prev = cleaned;
+    cleaned = cleaned
+      .replace(/\s*\(\s*\d+\s*\)\s*$/g, '')
+      .replace(/\s*-\s*copia(?:\s*\d+)?\s*$/g, '')
+      .replace(/\s*-\s*copy(?:\s*\d+)?\s*$/g, '')
+      .replace(/[\s_-]+copia(?:\s*\d+)?\s*$/g, '')
+      .replace(/[\s_-]+copy(?:\s*\d+)?\s*$/g, '')
+      .replace(/[\s_-]+v\d+\s*$/g, '')
+      .replace(/[\s_-]+rev\.?\s*\d+\s*$/g, '')
+      .replace(/[\s_-]+final\s*$/g, '')
+      .trim();
+  }
+
+  return cleaned.replace(/[\s_-]+/g, ' ').trim();
+}
+
+function temSufixoCopia(fileName: string): boolean {
+  const withoutExt = String(fileName || '')
+    .replace(/\.(xlsx|xls|csv|pdf)$/i, '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  return (
+    /\(\s*\d+\s*\)\s*$/.test(withoutExt) ||
+    /[\s_-]+(?:copia|copy)(?:\s*\d+)?\s*$/i.test(withoutExt) ||
+    /[\s_-]+(?:v\d+|rev\.?\s*\d+)\s*$/i.test(withoutExt)
+  );
+}
+
+export interface DeduplicateFilesResult {
+  uniqueFiles: File[];
+  skippedInBatch: Array<{ name: string; baseKey: string; keptName: string }>;
+  skippedExisting: Array<{ name: string; baseKey: string }>;
+}
+
+/**
+ * Remove arquivos duplicados e versões "(1)", "(2)", "- cópia" dentro do lote
+ * e também bloqueia arquivos cuja chave base já foi importada anteriormente.
+ */
+export function filtrarArquivosDuplicados(
+  files: File[],
+  existingBaseKeys: Set<string>
+): DeduplicateFilesResult {
+  const groups = new Map<string, File[]>();
+  for (const f of files) {
+    const key = normalizarNomeBaseArquivo(f.name) || f.name.toLowerCase();
+    const list = groups.get(key) || [];
+    list.push(f);
+    groups.set(key, list);
+  }
+
+  const uniqueFiles: File[] = [];
+  const skippedInBatch: DeduplicateFilesResult['skippedInBatch'] = [];
+  const skippedExisting: DeduplicateFilesResult['skippedExisting'] = [];
+
+  for (const [baseKey, list] of groups.entries()) {
+    // Prefere o arquivo sem sufixo "(1)"/"(2)"; empatando, usa o mais recente
+    const sorted = [...list].sort((a, b) => {
+      const aSuff = temSufixoCopia(a.name) ? 1 : 0;
+      const bSuff = temSufixoCopia(b.name) ? 1 : 0;
+      if (aSuff !== bSuff) return aSuff - bSuff;
+      return (b.lastModified || 0) - (a.lastModified || 0);
+    });
+    const chosen = sorted[0];
+
+    for (let i = 1; i < sorted.length; i++) {
+      skippedInBatch.push({
+        name: sorted[i].name,
+        baseKey,
+        keptName: chosen.name,
+      });
+    }
+
+    if (existingBaseKeys.has(baseKey)) {
+      skippedExisting.push({ name: chosen.name, baseKey });
+    } else {
+      uniqueFiles.push(chosen);
+    }
+  }
+
+  uniqueFiles.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return { uniqueFiles, skippedInBatch, skippedExisting };
+}

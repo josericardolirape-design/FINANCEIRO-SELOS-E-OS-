@@ -10,6 +10,10 @@ import {
   FileText,
   Layers,
   ArrowRight,
+  ShieldCheck,
+  X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   AppDatabase,
@@ -19,9 +23,12 @@ import type {
 } from '../types';
 import { formatCurrencyBRL } from '../lib/db';
 import {
+  coletarArquivosDoDrop,
+  filtrarArquivosDuplicados,
   FOLDER_INPUT_ATTRS,
   isExcelOrCsvFile,
   isPdfFile,
+  normalizarNomeBaseArquivo,
   separarArquivosPorTipo,
 } from '../lib/fileCollector';
 import { importarPlanilhaSelos } from '../lib/selosEngine';
@@ -35,6 +42,19 @@ import { MorarBemView } from './MorarBemView';
 import { SelosView } from './SelosView';
 
 export type BibliotecaTab = 'uploads' | 'laudos' | 'selos';
+
+interface UploadProgressState {
+  active: boolean;
+  label: string;
+  currentFile: string;
+  total: number;
+  done: number;
+  imported: number;
+  duplicates: number;
+  errors: number;
+  skippedNames: string[];
+  finishedAt: string | null;
+}
 
 interface BibliotecaViewProps {
   db: AppDatabase;
@@ -57,6 +77,32 @@ interface BibliotecaViewProps {
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
+function selosRecordKey(r: SelosRecord): string {
+  const doc = r.cpfLimpo || r.quadraUh || r.beneficiario || '';
+  return `${doc.toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
+}
+
+const IMPORTED_SELOS_FILES_KEY = 'analise_os_imported_selos_files_v1';
+
+function loadImportedSelosFileKeys(): Set<string> {
+  try {
+    const raw = localStorage.getItem(IMPORTED_SELOS_FILES_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveImportedSelosFileKeys(keys: Set<string>) {
+  try {
+    localStorage.setItem(IMPORTED_SELOS_FILES_KEY, JSON.stringify(Array.from(keys).slice(-500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   db,
   initialTab = 'uploads',
@@ -75,14 +121,63 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     setTab(initialTab);
   }, [initialTab]);
 
-  const pdfRef = useRef<HTMLInputElement>(null);
+  // Refs for BOTH files AND folders on every upload card
+  const pdfFilesRef = useRef<HTMLInputElement>(null);
+  const pdfFolderRef = useRef<HTMLInputElement>(null);
+  const osExcelFilesRef = useRef<HTMLInputElement>(null);
   const osExcelFolderRef = useRef<HTMLInputElement>(null);
-  const selosExcelRef = useRef<HTMLInputElement>(null);
+  const selosExcelFilesRef = useRef<HTMLInputElement>(null);
+  const selosExcelFolderRef = useRef<HTMLInputElement>(null);
   const mixedFolderRef = useRef<HTMLInputElement>(null);
 
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [blockDuplicates, setBlockDuplicates] = useState(true);
+  const [progress, setProgress] = useState<UploadProgressState | null>(null);
+  const [showSkippedList, setShowSkippedList] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [search, setSearch] = useState('');
+
+  const isBusy = Boolean(progress?.active);
+
+  const getExistingPdfKeys = () => {
+    const keys = new Set<string>();
+    for (const u of db.morarBemUnits) {
+      if (u.nomeArquivoPdf) {
+        keys.add(normalizarNomeBaseArquivo(u.nomeArquivoPdf));
+      }
+    }
+    return keys;
+  };
+
+  const getExistingOsExcelKeys = () => {
+    const keys = new Set<string>();
+    for (const u of db.morarBemUnits) {
+      if (u.osExcelSnapshot?.arquivo) {
+        keys.add(normalizarNomeBaseArquivo(u.osExcelSnapshot.arquivo));
+      }
+    }
+    return keys;
+  };
+
+  const prepareFilesWithDedup = (rawFiles: File[], existingKeys: Set<string>) => {
+    if (!blockDuplicates) {
+      return {
+        toProcess: rawFiles,
+        dupCount: 0,
+        skippedNames: [] as string[],
+      };
+    }
+    const { uniqueFiles, skippedInBatch, skippedExisting } =
+      filtrarArquivosDuplicados(rawFiles, existingKeys);
+    const skippedNames = [
+      ...skippedInBatch.map((s) => `${s.name} (versão/cópia de ${s.keptName})`),
+      ...skippedExisting.map((s) => `${s.name} (já importado)`),
+    ];
+    return {
+      toProcess: uniqueFiles,
+      dupCount: skippedNames.length,
+      skippedNames,
+    };
+  };
 
   const handleImportPdfs = async (files: File[]) => {
     const pdfs = files.filter(isPdfFile);
@@ -90,7 +185,46 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       onToast('Nenhum arquivo PDF válido encontrado.', 'info');
       return;
     }
-    setBusyLabel(`Lendo PDF 1/${pdfs.length}...`);
+
+    const { toProcess, dupCount, skippedNames } = prepareFilesWithDedup(
+      pdfs,
+      getExistingPdfKeys()
+    );
+
+    if (toProcess.length === 0) {
+      setProgress({
+        active: false,
+        label: 'Laudos OS em PDF',
+        currentFile: '',
+        total: pdfs.length,
+        done: pdfs.length,
+        imported: 0,
+        duplicates: dupCount,
+        errors: 0,
+        skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+      onToast(
+        `Todos os ${dupCount} PDF(s) selecionados já estavam importados ou eram versões duplicadas.`,
+        'info'
+      );
+      return;
+    }
+
+    setShowSkippedList(false);
+    setProgress({
+      active: true,
+      label: 'Importando Laudos OS em PDF',
+      currentFile: toProcess[0].name,
+      total: toProcess.length,
+      done: 0,
+      imported: 0,
+      duplicates: dupCount,
+      errors: 0,
+      skippedNames,
+      finishedAt: null,
+    });
+
     const nextUnits: MorarBemUnit[] = [];
     const nextBanco: Record<string, SinapiPriceEntry> = { ...db.sinapiBanco };
     let nextPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
@@ -100,9 +234,19 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     let fail = 0;
 
     try {
-      for (let i = 0; i < pdfs.length; i++) {
-        const f = pdfs[i];
-        setBusyLabel(`PDF ${i + 1}/${pdfs.length}: ${f.name}`);
+      for (let i = 0; i < toProcess.length; i++) {
+        const f = toProcess[i];
+        setProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentFile: f.name,
+                done: i,
+                imported: ok,
+                errors: fail,
+              }
+            : prev
+        );
         try {
           const { unit, seloChave, novosPrecos } = await processarLaudoPdf(
             f,
@@ -133,37 +277,98 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           sinapiBanco: nextBanco,
           sinapiPorSelo: nextPorSelo,
         });
-        onToast(
-          `${ok} laudo(s) PDF importado(s)${fail > 0 ? ` · ${fail} erro(s)` : ''}.`,
-          'ok'
-        );
-      } else {
-        onToast('Não foi possível extrair dados dos PDFs selecionados.', 'err');
       }
-    } finally {
-      setBusyLabel(null);
+
+      setProgress({
+        active: false,
+        label: 'Laudos OS em PDF',
+        currentFile: '',
+        total: toProcess.length,
+        done: toProcess.length,
+        imported: ok,
+        duplicates: dupCount,
+        errors: fail,
+        skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+
+      const parts = [`${ok} importado(s)`];
+      if (dupCount > 0) parts.push(`${dupCount} duplicado(s) ignorado(s)`);
+      if (fail > 0) parts.push(`${fail} erro(s)`);
+      onToast(`PDFs: ${parts.join(' · ')}.`, ok > 0 ? 'ok' : 'err');
+    } catch {
+      setProgress((prev) => (prev ? { ...prev, active: false } : prev));
     }
   };
 
-  const handleImportOsExcelFolder = async (files: File[]) => {
+  const handleImportOsExcel = async (files: File[]) => {
     const xlsFiles = files.filter(isExcelOrCsvFile);
     if (xlsFiles.length === 0) {
       onToast('Nenhuma planilha Excel/CSV encontrada.', 'info');
       return;
     }
 
-    setBusyLabel(`Auditando OS 1/${xlsFiles.length}...`);
+    const { toProcess, dupCount, skippedNames } = prepareFilesWithDedup(
+      xlsFiles,
+      getExistingOsExcelKeys()
+    );
+
+    if (toProcess.length === 0) {
+      setProgress({
+        active: false,
+        label: 'Planilhas OS em Excel',
+        currentFile: '',
+        total: xlsFiles.length,
+        done: xlsFiles.length,
+        imported: 0,
+        duplicates: dupCount,
+        errors: 0,
+        skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+      onToast(
+        `Todas as ${dupCount} planilha(s) OS já estavam importadas ou eram versões duplicadas.`,
+        'info'
+      );
+      return;
+    }
+
+    setShowSkippedList(false);
+    setProgress({
+      active: true,
+      label: 'Auditando Planilhas OS em Excel',
+      currentFile: toProcess[0].name,
+      total: toProcess.length,
+      done: 0,
+      imported: 0,
+      duplicates: dupCount,
+      errors: 0,
+      skippedNames,
+      finishedAt: null,
+    });
+
     const nextUnits = db.morarBemUnits.map((u) => ({ ...u }));
     let nextPorSelo = { ...(db.sinapiPorSelo || {}) };
     let matched = 0;
     let errosCalc = 0;
     let comCeramica = 0;
+    let fail = 0;
     let changed = false;
 
     try {
-      for (let i = 0; i < xlsFiles.length; i++) {
-        const f = xlsFiles[i];
-        setBusyLabel(`OS Excel ${i + 1}/${xlsFiles.length}: ${f.name}`);
+      for (let i = 0; i < toProcess.length; i++) {
+        const f = toProcess[i];
+        setProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentFile: f.name,
+                done: i,
+                imported: matched,
+                errors: fail,
+              }
+            : prev
+        );
         try {
           const { snapshot, wcAnalysis, sinapiEntries } =
             await importarOsExcelIndividual(f);
@@ -221,7 +426,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             changed = true;
           }
         } catch {
-          // Ignora arquivo inválido na pasta
+          fail += 1;
         }
       }
 
@@ -229,12 +434,30 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         onUpdateUnits(nextUnits);
         onUpdateSinapiPorSelo(nextPorSelo);
       }
-      onToast(
-        `${xlsFiles.length} OS Excel auditada(s): ${matched} vinculada(s) por CPF/Selo · ${errosCalc} erro(s) de soma · ${comCeramica} com cerâmica WC.`,
-        matched > 0 ? 'ok' : 'info'
-      );
-    } finally {
-      setBusyLabel(null);
+
+      setProgress({
+        active: false,
+        label: 'Planilhas OS em Excel',
+        currentFile: '',
+        total: toProcess.length,
+        done: toProcess.length,
+        imported: matched,
+        duplicates: dupCount,
+        errors: fail,
+        skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+
+      const parts = [
+        `${matched} vinculada(s) por CPF/Selo`,
+        `${errosCalc} erro(s) soma`,
+        `${comCeramica} c/ cerâm. WC`,
+      ];
+      if (dupCount > 0) parts.push(`${dupCount} duplicado(s) ignorado(s)`);
+      if (fail > 0) parts.push(`${fail} erro(s) leitura`);
+      onToast(`OS Excel: ${parts.join(' · ')}.`, matched > 0 ? 'ok' : 'info');
+    } catch {
+      setProgress((prev) => (prev ? { ...prev, active: false } : prev));
     }
   };
 
@@ -245,24 +468,88 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       return;
     }
 
-    setBusyLabel(`Lendo planilha 1/${xlsFiles.length}...`);
+    const importedKeys = loadImportedSelosFileKeys();
+    const { toProcess, dupCount, skippedNames } = prepareFilesWithDedup(
+      xlsFiles,
+      importedKeys
+    );
+
+    if (toProcess.length === 0) {
+      setProgress({
+        active: false,
+        label: 'Planilha Consolidada Selos',
+        currentFile: '',
+        total: xlsFiles.length,
+        done: xlsFiles.length,
+        imported: 0,
+        duplicates: dupCount,
+        errors: 0,
+        skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+      onToast(
+        `Todas as ${dupCount} planilha(s) Selos já foram importadas ou eram versões duplicadas.`,
+        'info'
+      );
+      return;
+    }
+
+    setShowSkippedList(false);
+    setProgress({
+      active: true,
+      label: 'Importando Planilha Consolidada Selos',
+      currentFile: toProcess[0].name,
+      total: toProcess.length,
+      done: 0,
+      imported: 0,
+      duplicates: dupCount,
+      errors: 0,
+      skippedNames,
+      finishedAt: null,
+    });
+
+    const existingRowKeys = new Set(db.selosRecords.map(selosRecordKey));
     const newSelos: SelosRecord[] = [];
-    let ok = 0;
+    let dupRows = 0;
     let fail = 0;
+    let okFiles = 0;
 
     try {
-      for (let i = 0; i < xlsFiles.length; i++) {
-        const f = xlsFiles[i];
-        setBusyLabel(`Planilha ${i + 1}/${xlsFiles.length}: ${f.name}`);
+      for (let i = 0; i < toProcess.length; i++) {
+        const f = toProcess[i];
+        setProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentFile: f.name,
+                done: i,
+                imported: newSelos.length,
+                errors: fail,
+              }
+            : prev
+        );
         try {
           const res = await importarPlanilhaSelos(f);
           if (res.records.length > 0) {
-            newSelos.push(...res.records);
-            ok += 1;
+            for (const rec of res.records) {
+              const rk = selosRecordKey(rec);
+              if (blockDuplicates && existingRowKeys.has(rk)) {
+                dupRows += 1;
+                continue;
+              }
+              existingRowKeys.add(rk);
+              newSelos.push(rec);
+            }
+            importedKeys.add(normalizarNomeBaseArquivo(f.name));
+            okFiles += 1;
           }
         } catch {
           fail += 1;
         }
+      }
+
+      if (okFiles > 0) {
+        saveImportedSelosFileKeys(importedKeys);
       }
 
       if (newSelos.length > 0) {
@@ -272,15 +559,31 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           sinapiBanco: db.sinapiBanco,
           sinapiPorSelo: db.sinapiPorSelo || {},
         });
-        onToast(
-          `${ok} planilha(s) Selos importada(s) (${newSelos.length} registro(s))${fail > 0 ? ` · ${fail} erro(s)` : ''}.`,
-          'ok'
-        );
-      } else {
-        onToast('Nenhum registro válido encontrado nas planilhas.', 'err');
       }
-    } finally {
-      setBusyLabel(null);
+
+      setProgress({
+        active: false,
+        label: 'Planilha Consolidada Selos',
+        currentFile: '',
+        total: toProcess.length,
+        done: toProcess.length,
+        imported: newSelos.length,
+        duplicates: dupCount + (dupRows > 0 ? 1 : 0),
+        errors: fail,
+        skippedNames:
+          dupRows > 0
+            ? [...skippedNames, `${dupRows} linha(s) duplicada(s) ignorada(s)`]
+            : skippedNames,
+        finishedAt: new Date().toLocaleTimeString('pt-BR'),
+      });
+
+      const parts = [`${newSelos.length} registro(s) novo(s)`];
+      if (dupCount > 0) parts.push(`${dupCount} arq. duplicado(s)`);
+      if (dupRows > 0) parts.push(`${dupRows} linha(s) já existente(s)`);
+      if (fail > 0) parts.push(`${fail} erro(s)`);
+      onToast(`Selos Excel: ${parts.join(' · ')}.`, newSelos.length > 0 ? 'ok' : 'info');
+    } catch {
+      setProgress((prev) => (prev ? { ...prev, active: false } : prev));
     }
   };
 
@@ -294,10 +597,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       await handleImportPdfs(pdfFiles);
     }
     if (excelFiles.length > 0) {
-      // Arquivos individuais de OS costumam ter nomes mais longos ou prefixo QAC/QB/OS;
-      // se o usuário soltou em lote, processamos como OS Excel quando houver muitos arquivos.
       if (excelFiles.length >= 3) {
-        await handleImportOsExcelFolder(excelFiles);
+        await handleImportOsExcel(excelFiles);
       } else {
         await handleImportSelosExcel(excelFiles);
       }
@@ -340,6 +641,11 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     });
   }, [db.morarBemUnits, search]);
 
+  const pct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.done / progress.total) * 100))
+      : 0;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -352,7 +658,6 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           </h1>
         </div>
 
-        {/* Sub-abas da Biblioteca */}
         <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-xs self-start lg:self-auto">
           {(
             [
@@ -379,10 +684,10 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       </div>
 
       {tab === 'uploads' && (
-        <div className="space-y-6">
-          {/* Hidden inputs */}
+        <div className="space-y-5">
+          {/* Hidden inputs — arquivos e pastas para TODOS os tipos */}
           <input
-            ref={pdfRef}
+            ref={pdfFilesRef}
             type="file"
             accept=".pdf,application/pdf"
             multiple
@@ -394,6 +699,31 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }}
           />
           <input
+            ref={pdfFolderRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (files.length > 0) void handleImportPdfs(files);
+            }}
+            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
+          />
+          <input
+            ref={osExcelFilesRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (files.length > 0) void handleImportOsExcel(files);
+            }}
+          />
+          <input
             ref={osExcelFolderRef}
             type="file"
             accept=".xlsx,.xls,.csv"
@@ -402,12 +732,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             onChange={(e) => {
               const files = Array.from(e.target.files || []);
               e.target.value = '';
-              if (files.length > 0) void handleImportOsExcelFolder(files);
+              if (files.length > 0) void handleImportOsExcel(files);
             }}
             {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
           />
           <input
-            ref={selosExcelRef}
+            ref={selosExcelFilesRef}
             type="file"
             accept=".xlsx,.xls,.csv"
             multiple
@@ -417,6 +747,19 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               e.target.value = '';
               if (files.length > 0) void handleImportSelosExcel(files);
             }}
+          />
+          <input
+            ref={selosExcelFolderRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (files.length > 0) void handleImportSelosExcel(files);
+            }}
+            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
           />
           <input
             ref={mixedFolderRef}
@@ -432,7 +775,130 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
           />
 
-          {/* 3 Cartões claros de Upload */}
+          {/* Proteção anti-duplicados / versões (1), (2) */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5 text-xs text-slate-700">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>
+                <strong>Trava anti-duplicidade ativa:</strong> bloqueia automaticamente arquivos repetidos e cópias como{' '}
+                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">(1)</code>,{' '}
+                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">(2)</code>,{' '}
+                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">- cópia</code>.
+              </span>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap select-none">
+              <input
+                type="checkbox"
+                checked={blockDuplicates}
+                onChange={(e) => setBlockDuplicates(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-900 focus:ring-blue-700"
+              />
+              Ignorar duplicados e versões
+            </label>
+          </div>
+
+          {/* Barra de Progressão em Tempo Real / Resumo */}
+          {progress && (
+            <section className="overflow-hidden rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    {progress.active && (
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[#0f1c3f] border-t-transparent" />
+                    )}
+                    <h2 className="text-sm font-bold text-slate-950">
+                      {progress.active
+                        ? `${progress.label}...`
+                        : `Concluído: ${progress.label}`}
+                    </h2>
+                    <span className="font-mono text-xs font-bold text-blue-900 tabular-nums">
+                      {pct}%
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs text-slate-600">
+                    {progress.active
+                      ? `Lendo (${Math.min(progress.done + 1, progress.total)}/${progress.total}): ${progress.currentFile}`
+                      : `Finalizado às ${progress.finishedAt || ''}`}
+                  </p>
+                </div>
+
+                {!progress.active && (
+                  <button
+                    type="button"
+                    onClick={() => setProgress(null)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    aria-label="Fechar resumo"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Barra visual */}
+              <div className="mt-3.5 h-3 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className={`h-full rounded-full transition-all duration-200 ${
+                    progress.active ? 'bg-[#0f1c3f]' : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${Math.max(progress.active ? 3 : 0, pct)}%` }}
+                />
+              </div>
+
+              {/* Contadores */}
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs tabular-nums">
+                <span className="text-slate-700">
+                  Processados: <strong>{progress.done}/{progress.total}</strong>
+                </span>
+                <span className="text-emerald-700">
+                  Importados: <strong>{progress.imported}</strong>
+                </span>
+                <span className="text-amber-700">
+                  Duplicados/versões ignorados: <strong>{progress.duplicates}</strong>
+                </span>
+                {progress.errors > 0 && (
+                  <span className="text-rose-700">
+                    Erros: <strong>{progress.errors}</strong>
+                  </span>
+                )}
+              </div>
+
+              {/* Lista expansível de duplicados bloqueados */}
+              {progress.skippedNames.length > 0 && (
+                <div className="mt-3 border-t border-slate-100 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSkippedList((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 hover:text-amber-950"
+                  >
+                    <span>
+                      {showSkippedList ? 'Ocultar' : 'Ver'} arquivos duplicados/versões bloqueados ({progress.skippedNames.length})
+                    </span>
+                    {showSkippedList ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {showSkippedList && (
+                    <ul className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 space-y-1 text-[11px] text-amber-950 font-mono">
+                      {progress.skippedNames.slice(0, 100).map((n, i) => (
+                        <li key={i} className="truncate">
+                          • {n}
+                        </li>
+                      ))}
+                      {progress.skippedNames.length > 100 && (
+                        <li className="text-amber-800">
+                          ... e mais {progress.skippedNames.length - 100} item(ns).
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 3 Cartões de Upload (TODOS com opção Arquivos + Pasta) */}
           <div className="grid gap-4 md:grid-cols-3">
             <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-[#0f1c3f] bg-white p-5 shadow-xs">
               <div>
@@ -446,15 +912,26 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   Extrai CPF, selo, todos os serviços discriminados, croqui com dimensões e preços unitários SINAPI do selo.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => pdfRef.current?.click()}
-                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-[#0f1c3f] px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-900 disabled:opacity-60"
-              >
-                <FileUp className="h-4 w-4" />
-                <span>Enviar PDFs de OS</span>
-              </button>
+              <div className="mt-5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => pdfFilesRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0f1c3f] px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-900 disabled:opacity-50"
+                >
+                  <FileUp className="h-3.5 w-3.5 shrink-0" />
+                  <span>Arquivos</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => pdfFolderRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 disabled:opacity-50"
+                >
+                  <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pasta PDF</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 bg-white p-5 shadow-xs">
@@ -463,21 +940,32 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   <FolderUp className="h-5 w-5" />
                 </div>
                 <h2 className="mt-4 text-sm font-bold text-slate-950">
-                  2. Planilhas OS em Excel (Pasta)
+                  2. Planilhas OS em Excel
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   Lê centenas de planilhas individuais de OS para cruzar item a item com o PDF, achar erros de cálculo, elétrica e cerâmica do WC.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => osExcelFolderRef.current?.click()}
-                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
-              >
-                <FolderUp className="h-4 w-4" />
-                <span>Importar Pasta OS Excel</span>
-              </button>
+              <div className="mt-5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => osExcelFilesRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                  <span>Arquivos</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => osExcelFolderRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pasta Excel</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-amber-500 bg-white p-5 shadow-xs">
@@ -492,29 +980,41 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   Importa o resumo financeiro geral (Excel ou CSV) com municípios, núcleos, valores orçados, medidos e pagos.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={Boolean(busyLabel)}
-                onClick={() => selosExcelRef.current?.click()}
-                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-60"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                <span>Importar Excel Selos</span>
-              </button>
+              <div className="mt-5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => selosExcelFilesRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                  <span>Arquivos</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => selosExcelFolderRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                >
+                  <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pasta Selos</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Área Drag & Drop mista */}
+          {/* Área Drag & Drop mista (com leitura recursiva de pastas) */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
               setIsDragging(true);
             }}
             onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
+            onDrop={async (e) => {
               e.preventDefault();
               setIsDragging(false);
-              const files = Array.from(e.dataTransfer.files || []);
+              if (isBusy) return;
+              const files = await coletarArquivosDoDrop(e.dataTransfer);
               if (files.length > 0) void handleMixedDropOrPick(files);
             }}
             className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
@@ -525,12 +1025,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           >
             <Layers className="h-6 w-6 text-blue-900" />
             <p className="text-sm font-semibold text-slate-900">
-              {busyLabel ? busyLabel : 'Arraste uma pasta ou vários arquivos PDF/Excel aqui'}
+              {isBusy
+                ? 'Upload em andamento — acompanhe a barra de progresso acima.'
+                : 'Arraste uma pasta completa ou vários arquivos PDF/Excel aqui'}
             </p>
             <p className="text-xs text-slate-500">
-              Os arquivos são identificados automaticamente por extensão e vinculados pelo CPF / Selo.
+              Subpastas são lidas automaticamente, duplicados/versões (1), (2) são bloqueados e tudo é vinculado pelo CPF.
             </p>
-            {!busyLabel && (
+            {!isBusy && (
               <button
                 type="button"
                 onClick={() => mixedFolderRef.current?.click()}
