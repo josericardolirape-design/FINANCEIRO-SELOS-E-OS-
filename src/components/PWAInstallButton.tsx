@@ -13,9 +13,6 @@ import {
 } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
-const SHARED_APP_URL =
-  'https://ais-pre-vqlw2ykmazsu7r4zzh62k5-777090149089.us-east1.run.app';
-
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -58,11 +55,7 @@ export const PWAInstallButton: React.FC<{
     typeof window !== 'undefined' &&
     window.location.hostname.startsWith('ais-dev-');
   const shareUrl =
-    typeof window !== 'undefined'
-      ? isInIframe || isDevHost
-        ? SHARED_APP_URL
-        : window.location.origin
-      : SHARED_APP_URL;
+    typeof window !== 'undefined' ? window.location.origin : '';
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -150,12 +143,14 @@ export const PWAInstallButton: React.FC<{
                 </button>
               </div>
 
-              {isInIframe && (
-                <div className="mt-4 rounded-xl border border-[#E9C98E] bg-[#FDF5E4] p-3 text-xs leading-relaxed text-[#7A4A0A]">
-                  <strong>Você está dentro da prévia:</strong> o Chrome e o Edge
-                  bloqueiam a instalação nesta janela interna. Clique em{' '}
-                  <strong>Abrir em nova aba</strong> abaixo e siga o passo a
-                  passo do seu navegador.
+              {(isInIframe || isDevHost) && (
+                <div className="mt-3 rounded-xl border border-[#E9C98E] bg-[#FDF5E4] p-3 text-xs leading-relaxed text-[#7A4A0A]">
+                  <strong>Importante:</strong> para ter um link definitivo fora
+                  da prévia (sem erro 404), clique primeiro em{' '}
+                  <strong>Publicar</strong> no topo direito do AI Studio e abra
+                  o link publicado no Chrome ou Edge. Ou use{' '}
+                  <strong>Abrir em nova aba</strong> abaixo para abrir esta
+                  versão atual agora.
                 </div>
               )}
 
