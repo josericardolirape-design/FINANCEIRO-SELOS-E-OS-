@@ -504,10 +504,10 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
+          <p className="text-xs font-medium text-[#857065]">
             Foco em cerâmica no WC (piso/parede) × outros serviços (bacia, chuveiro, pia) · Cruzamento PDF × Excel
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#2D1B14]">
             Pesquisa do WC
           </h1>
         </div>
@@ -533,7 +533,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
             type="button"
             disabled={importingExcel}
             onClick={() => excelRef.current?.click()}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-300 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-950 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#F2C3B5] bg-[#FDF0EC] px-3.5 py-2 text-sm font-semibold text-[#2D1B14] hover:bg-[#FBE2DA] disabled:opacity-60 whitespace-nowrap"
             title="Cruzar planilhas Excel individuais para verificar serviço de cerâmica no WC"
           >
             <FileSpreadsheet className="h-4 w-4" />
@@ -545,7 +545,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
             type="button"
             disabled={importingExcel}
             onClick={() => excelFolderRef.current?.click()}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-white px-3.5 py-2 text-sm font-semibold text-blue-900 hover:bg-blue-50 disabled:opacity-60 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#E8DFD3] bg-white px-3.5 py-2 text-sm font-semibold text-[#D94826] hover:bg-[#FDF0EC] disabled:opacity-60 whitespace-nowrap"
             title="Selecionar pasta inteira de planilhas Excel para cruzar cerâmica no WC"
           >
             <FolderUp className="h-4 w-4" />
@@ -554,7 +554,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
           <button
             type="button"
             onClick={handleNew}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2D1B14] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3F261C] whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             <span>Nova Vistoria WC</span>
@@ -562,7 +562,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
           <button
             type="button"
             onClick={handleSyncFromMorarBem}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
           >
             <RefreshCw className="h-4 w-4" />
             <span>Importar do Morar Bem</span>
@@ -645,15 +645,15 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
           className={`rounded-xl border p-4 text-left transition-colors ${
             statusFilter === 'divergencia'
               ? 'border-blue-900 bg-blue-100 ring-1 ring-blue-900'
-              : 'border-slate-200 bg-white hover:border-slate-300'
+              : 'border-[#E8DFD3] bg-white hover:border-[#D8CBB9]'
           }`}
         >
-          <p className="text-xs font-semibold text-slate-600">
+          <p className="text-xs font-semibold text-[#5E4B42]">
             Divergência PDF × Excel
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+          <p className="mt-1.5 font-mono text-2xl font-bold text-[#2D1B14] tabular-nums">
             {counts.divergencia}
-            <span className="ml-2 text-xs font-medium text-slate-500">
+            <span className="ml-2 text-xs font-medium text-[#857065]">
               de {counts.total}
             </span>
           </p>
@@ -669,14 +669,14 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar Selo/UH (ex: A01), CPF, beneficiário, município ou núcleo..."
-            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-blue-600"
+            className="min-h-[40px] w-full rounded-lg border border-[#D8CBB9] bg-white pl-9 pr-3 text-sm outline-none focus:border-blue-600"
           />
         </div>
         {statusFilter !== 'todos' && (
           <button
             type="button"
             onClick={() => setStatusFilter('todos')}
-            className="text-xs font-semibold text-blue-900 hover:underline"
+            className="text-xs font-semibold text-[#D94826] hover:underline"
           >
             Limpar filtro
           </button>
@@ -684,7 +684,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
       </div>
 
       {/* Tabela */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
         <table className="w-full min-w-[1040px] border-collapse text-sm">
           <thead>
             <tr className="bg-blue-950 text-left text-xs font-semibold text-white">
@@ -699,12 +699,12 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
               <th className="px-3 py-3 text-center">Ações</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200">
+          <tbody className="divide-y divide-[#EFE7DC]">
             {filtered.length === 0 ? (
               <tr>
                 <td
                   colSpan={9}
-                  className="px-4 py-12 text-center text-sm text-slate-500"
+                  className="px-4 py-12 text-center text-sm text-[#857065]"
                 >
                   Nenhuma pesquisa de WC encontrada para este filtro. Clique em
                   &ldquo;Nova Vistoria WC&rdquo;, importe do Morar Bem PE ou carregue a
@@ -729,13 +729,13 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         .join(' · ')
                     : '';
                 return (
-                  <tr key={s.id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2.5 font-mono font-bold text-blue-900 whitespace-nowrap">
+                  <tr key={s.id} className="hover:bg-[#FCF9F4]">
+                    <td className="px-3 py-2.5 font-mono font-bold text-[#D94826] whitespace-nowrap">
                       {seloUh}
                     </td>
-                    <td className="px-3 py-2.5 text-slate-900">
+                    <td className="px-3 py-2.5 text-[#231611]">
                       <div className="font-medium">{s.beneficiario || '—'}</div>
-                      <div className="text-[11px] text-slate-500">{s.municipio}</div>
+                      <div className="text-[11px] text-[#857065]">{s.municipio}</div>
                     </td>
                     <td className="px-3 py-2.5 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {cpf || '—'}
@@ -756,7 +756,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         {ceramica.ceramicaWcFinal ? 'Com Cerâmica' : 'Sem Cerâmica'}
                       </span>
                       {areaCerTxt && (
-                        <div className="mt-0.5 font-mono text-[10px] text-slate-600">
+                        <div className="mt-0.5 font-mono text-[10px] text-[#5E4B42]">
                           {areaCerTxt}
                         </div>
                       )}
@@ -815,7 +815,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                               checklist: { ...s.checklist },
                             })
                           }
-                          className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-900"
+                          className="rounded p-1.5 text-[#857065] hover:bg-[#F5ECE2] hover:text-[#D94826]"
                           aria-label="Editar pesquisa WC"
                         >
                           <Edit3 className="h-4 w-4" />
@@ -823,7 +823,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(s)}
-                          className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          className="rounded p-1.5 text-[#857065] hover:bg-red-50 hover:text-red-700"
                           aria-label="Excluir pesquisa WC"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -840,19 +840,19 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
 
       {/* Modal de Edição */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D1B14]/50 p-4 backdrop-blur-[2px]">
           <form
             onSubmit={handleSave}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#E8DFD3] bg-white p-6 shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-lg font-semibold text-slate-900">
+            <div className="flex items-center justify-between border-b border-[#E8DFD3] pb-3">
+              <h3 className="text-lg font-semibold text-[#231611]">
                 Ficha de Pesquisa do WC
               </h3>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#F5ECE2]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -924,7 +924,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                     setEditing({ ...editing, seloUh: e.target.value })
                   }
                   placeholder="A01"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -935,7 +935,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                     setEditing({ ...editing, cpf: e.target.value })
                   }
                   placeholder="000.000.000-00"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700 sm:col-span-2">
@@ -945,7 +945,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, beneficiario: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -958,7 +958,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                       municipio: e.target.value.toUpperCase(),
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -996,7 +996,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         larguraM: Number.parseFloat(e.target.value) || 0,
                       })
                     }
-                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono text-sm"
+                    className="mt-1 w-full rounded border border-[#D8CBB9] px-2 py-1.5 font-mono text-sm"
                   />
                 </label>
                 <label className="text-xs font-medium text-slate-700">
@@ -1011,7 +1011,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         comprimentoM: Number.parseFloat(e.target.value) || 0,
                       })
                     }
-                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono text-sm"
+                    className="mt-1 w-full rounded border border-[#D8CBB9] px-2 py-1.5 font-mono text-sm"
                   />
                 </label>
                 <label className="text-xs font-medium text-slate-700">
@@ -1026,7 +1026,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                         peDireitoM: Number.parseFloat(e.target.value) || 2.7,
                       })
                     }
-                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono text-sm"
+                    className="mt-1 w-full rounded border border-[#D8CBB9] px-2 py-1.5 font-mono text-sm"
                   />
                 </label>
               </div>
@@ -1055,7 +1055,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
               </label>
             </div>
 
-            <div className="mt-5 border-t border-slate-200 pt-4">
+            <div className="mt-5 border-t border-[#E8DFD3] pt-4">
               <p className="text-xs font-semibold text-slate-800">
                 Checklist de Itens SINAPI PE necessários / instalados
               </p>
@@ -1063,7 +1063,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                 {WC_CHECKLIST_ITEMS.map((item) => (
                   <label
                     key={item.key}
-                    className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50"
+                    className="flex items-center gap-2 rounded-lg border border-[#E8DFD3] px-3 py-2 text-xs text-slate-700 hover:bg-[#FCF9F4]"
                   >
                     <input
                       type="checkbox"
@@ -1095,7 +1095,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, tecnico: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -1106,7 +1106,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, dataVistoria: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
             </div>
@@ -1119,21 +1119,21 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
                 onChange={(e) =>
                   setEditing({ ...editing, observacoes: e.target.value })
                 }
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
               />
             </label>
 
-            <div className="mt-6 flex justify-end gap-3 border-t border-slate-200 pt-4">
+            <div className="mt-6 flex justify-end gap-3 border-t border-[#E8DFD3] pt-4">
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="min-h-[40px] rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] rounded-lg border border-[#D8CBB9] px-4 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4]"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] rounded-lg bg-blue-900 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                className="min-h-[40px] rounded-lg bg-[#2D1B14] px-5 py-2 text-sm font-semibold text-white hover:bg-[#3F261C]"
               >
                 Salvar Pesquisa
               </button>

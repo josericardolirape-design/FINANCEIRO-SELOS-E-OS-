@@ -140,26 +140,26 @@ export const SyncView: React.FC<SyncViewProps> = ({
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-medium text-slate-500">
+        <p className="text-xs font-medium text-[#857065]">
           Firebase Firestore (sem Google Drive) · Cache Offline · Backup JSON
         </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#2D1B14]">
           Banco Offline & Firestore
         </h1>
       </div>
 
       {/* Firebase Firestore Card */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+      <section className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-900">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#FDF0EC] text-[#D94826]">
               <Cloud className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-semibold text-[#231611]">
                 Firebase Firestore (Nuvem)
               </h2>
-              <p className="mt-0.5 text-xs text-slate-600">
+              <p className="mt-0.5 text-xs text-[#5E4B42]">
                 {user
                   ? `Conectado como ${user.email || user.displayName} · Sincronização incremental por documento (sem usar Google Drive).`
                   : 'Não conectado nesta sessão — seus dados continuam salvos localmente no navegador.'}
@@ -174,7 +174,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                   type="button"
                   disabled={isWorking}
                   onClick={() => setConfirmAction({ type: 'push' })}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2D1B14] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3F261C] disabled:opacity-60 whitespace-nowrap"
                 >
                   {isWorking && cloudSync.status === 'saving' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -187,7 +187,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                   type="button"
                   disabled={isWorking}
                   onClick={() => setConfirmAction({ type: 'pull' })}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4] disabled:opacity-60 whitespace-nowrap"
                 >
                   {isWorking && cloudSync.status === 'loading' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -199,7 +199,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
                 >
                   <LogOut className="h-4 w-4" />
                   <span>Sair</span>
@@ -227,7 +227,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 ? 'border-red-200 bg-red-50 text-red-900'
                 : cloudSync.status === 'ok'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-slate-200 bg-slate-50 text-slate-700'
+                  : 'border-[#E8DFD3] bg-[#FCF9F4] text-slate-700'
             }`}
           >
             <div className="flex items-center gap-2">
@@ -238,7 +238,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
               ) : isWorking ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
               ) : (
-                <Database className="h-4 w-4 shrink-0 text-blue-900" />
+                <Database className="h-4 w-4 shrink-0 text-[#D94826]" />
               )}
               <span>
                 {cloudSync.message ||
@@ -255,89 +255,89 @@ export const SyncView: React.FC<SyncViewProps> = ({
         )}
 
         {/* Storage Sizing & Quota Breakdown */}
-        <div className="border-t border-slate-200 pt-4 space-y-4">
+        <div className="border-t border-[#E8DFD3] pt-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-[#231611]">
                 Uso estimado no plano gratuito (1 GB)
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#857065]">
                 Projeto: <span className="font-mono">{FIREBASE_PROJECT_ID}</span> ·
                 Banco: <span className="font-mono">{FIRESTORE_DATABASE_ID.slice(0, 28)}…</span>
               </p>
             </div>
             <div className="text-right">
-              <p className="font-mono text-base font-bold tabular-nums text-slate-950">
+              <p className="font-mono text-base font-bold tabular-nums text-[#2D1B14]">
                 {summary.estimatedMb.toFixed(2)} MB{' '}
-                <span className="text-xs font-normal text-slate-500">
+                <span className="text-xs font-normal text-[#857065]">
                   / 1.024 MB ({usagePct.toFixed(2)}%)
                 </span>
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#857065]">
                 {summary.totalDocs} documento(s) estruturado(s)
               </p>
             </div>
           </div>
 
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#F5ECE2]">
             <div
               className={`h-full rounded-full transition-all ${
-                usagePct > 80 ? 'bg-amber-500' : 'bg-blue-900'
+                usagePct > 80 ? 'bg-amber-500' : 'bg-[#2D1B14]'
               }`}
               style={{ width: `${Math.max(usagePct, summary.estimatedMb > 0 ? 1 : 0)}%` }}
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <p className="text-slate-500">UHs / Laudos PDF</p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-950">
+            <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
+              <p className="text-[#857065]">UHs / Laudos PDF</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.morarBemCount}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#857065]">
                 1 doc/UH · {summary.morarBemMb.toFixed(2)} MB
               </p>
             </div>
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <p className="text-slate-500">Pesquisas WC</p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-950">
+            <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
+              <p className="text-[#857065]">Pesquisas WC</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.wcSurveysCount}
               </p>
-              <p className="text-[11px] text-slate-500">1 doc/vistoria</p>
+              <p className="text-[11px] text-[#857065]">1 doc/vistoria</p>
             </div>
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <p className="text-slate-500">Medições Fios</p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-950">
+            <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
+              <p className="text-[#857065]">Medições Fios</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.wireMeasurementsCount}
               </p>
-              <p className="text-[11px] text-slate-500">1 doc/medição</p>
+              <p className="text-[11px] text-[#857065]">1 doc/medição</p>
             </div>
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <p className="text-slate-500">SINAPI (Selos)</p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-950">
+            <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
+              <p className="text-[#857065]">SINAPI (Selos)</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.sinapiSelosCount}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#857065]">
                 +{summary.sinapiBancoBatchesCount} lote(s) global
               </p>
             </div>
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <p className="text-slate-500">Valores Selos</p>
-              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-950">
+            <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
+              <p className="text-[#857065]">Valores Selos</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.selosRecordsCount}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#857065]">
                 {summary.selosBatchesCount} lote(s) · {summary.selosMb.toFixed(2)} MB
               </p>
             </div>
           </div>
 
-          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 cursor-pointer">
+          <label className="flex items-start gap-2.5 rounded-lg border border-[#E8DFD3] bg-[#FCF9F4] px-3.5 py-2.5 text-xs text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={includeSelos}
               onChange={(e) => setIncludeSelos(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-blue-900 focus:ring-blue-900"
+              className="mt-0.5 rounded border-[#D8CBB9] text-[#D94826] focus:ring-[#D94826]"
             />
             <span>
               Incluir lotes de <strong>Valores Selos</strong> ({summary.selosRecordsCount}{' '}
@@ -351,7 +351,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             </span>
           </label>
 
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          <p className="text-[11px] leading-relaxed text-[#857065]">
             Nenhum PDF bruto ou imagem base64 é enviado ao Firestore — apenas os dados
             extraídos em JSON estruturado (~15–35 KB por laudo). Assim, 1.000+ laudos PDF
             ocupam cerca de 20–35 MB (~3% do limite gratuito de 1 GB). Apenas lotes e
@@ -362,14 +362,14 @@ export const SyncView: React.FC<SyncViewProps> = ({
 
       {/* Banco Local Offline */}
       <section className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-4">
           <div className="flex items-center gap-2.5">
-            <HardDrive className="h-5 w-5 text-blue-900" />
-            <h2 className="text-base font-semibold text-slate-900">
+            <HardDrive className="h-5 w-5 text-[#D94826]" />
+            <h2 className="text-base font-semibold text-[#231611]">
               Backup Local Manual (JSON Offline)
             </h2>
           </div>
-          <p className="text-xs leading-relaxed text-slate-600">
+          <p className="text-xs leading-relaxed text-[#5E4B42]">
             Todos os dados continuam salvos localmente no navegador via IndexedDB e
             cache offline do Firestore. Exporte cópias JSON periodicamente como
             segurança extra.
@@ -389,7 +389,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 exportDatabaseJson(db);
                 onToast('Cópia de segurança JSON baixada.', 'ok');
               }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2D1B14] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3F261C]"
             >
               <Download className="h-4 w-4" />
               <span>Exportar Backup JSON</span>
@@ -397,7 +397,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             <button
               type="button"
               onClick={() => jsonInputRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4]"
             >
               <Upload className="h-4 w-4" />
               <span>Importar JSON</span>
@@ -413,19 +413,19 @@ export const SyncView: React.FC<SyncViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-4">
           <div className="flex items-center gap-2.5">
-            <Smartphone className="h-5 w-5 text-blue-900" />
-            <h2 className="text-base font-semibold text-slate-900">
+            <Smartphone className="h-5 w-5 text-[#D94826]" />
+            <h2 className="text-base font-semibold text-[#231611]">
               Celular Offline, Git & Vercel
             </h2>
           </div>
-          <p className="text-sm leading-relaxed text-slate-600">
+          <p className="text-sm leading-relaxed text-[#5E4B42]">
             Este projeto já inclui manifesto PWA, ícones Android/iOS, service
             worker offline e arquivo <span className="font-mono text-xs">vercel.json</span>{' '}
             para uso no PC e no celular.
           </p>
-          <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-600">
+          <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-[#5E4B42]">
             <li>
               Instale o aplicativo na tela inicial do celular para abrir mesmo sem
               internet em campo.
@@ -446,17 +446,17 @@ export const SyncView: React.FC<SyncViewProps> = ({
       </section>
 
       {/* Código Python (VS Code) */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+      <section className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-900">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F5ECE2] text-[#231611]">
               <Code2 className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-semibold text-[#231611]">
                 Código Python para VS Code
               </h2>
-              <p className="mt-0.5 text-xs text-slate-600">
+              <p className="mt-0.5 text-xs text-[#5E4B42]">
                 Script pronto (<span className="font-mono">selos_integrado_cli.py</span>)
                 com suas fórmulas e calibrações atuais, compatível com o backup JSON do
                 sistema.
@@ -468,7 +468,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             <button
               type="button"
               onClick={handleCopyPython}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-[#FCF9F4] whitespace-nowrap"
             >
               {copiedPython ? (
                 <Check className="h-4 w-4 text-emerald-700" />
@@ -483,7 +483,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 baixarScriptPython(db);
                 onToast('Arquivo selos_integrado_cli.py baixado.', 'ok');
               }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2D1B14] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3F261C] whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
               <span>Baixar .py</span>
@@ -491,7 +491,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             <button
               type="button"
               onClick={() => setShowPythonCode((v) => !v)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
             >
               {showPythonCode ? (
                 <ChevronUp className="h-4 w-4" />

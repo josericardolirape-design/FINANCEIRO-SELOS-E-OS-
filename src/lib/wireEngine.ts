@@ -91,7 +91,8 @@ function classificarCaboPorCodigoOuDesc(
 export function extrairQuantitativoFiosDosItens(
   itens: ServiceItem[],
   params: WireFormulaParams,
-  nomeArquivo?: string
+  nomeArquivo?: string,
+  tipoOrigem: 'pdf' | 'os_excel' = 'pdf'
 ): InitialWireQuantities {
   let m15 = 0;
   let m25 = 0;
@@ -129,12 +130,14 @@ export function extrairQuantitativoFiosDosItens(
   const totalM = Number((m15 + m25 + m40).toFixed(2));
   const custoTotal = Number((custo15 + custo25 + custo40).toFixed(2));
   const encontrou = totalM > 0;
+  const labelBase =
+    tipoOrigem === 'os_excel' ? 'Planilha OS Excel' : 'Laudo PDF';
 
   return {
-    origem: encontrou ? 'laudo' : 'nenhum',
+    origem: encontrou ? (tipoOrigem === 'os_excel' ? 'planilha' : 'laudo') : 'nenhum',
     origemLabel: encontrou
-      ? `Extraído do Laudo PDF${nomeArquivo ? ` (${nomeArquivo})` : ''}`
-      : 'Nenhum cabo elétrico identificado no laudo desta UH',
+      ? `Extraído de ${labelBase}${nomeArquivo ? ` (${nomeArquivo})` : ''}`
+      : `Nenhum cabo elétrico identificado em ${labelBase} desta UH`,
     arquivo: nomeArquivo,
     m15: Number(m15.toFixed(2)),
     m25: Number(m25.toFixed(2)),
@@ -523,6 +526,7 @@ export interface CalibrationGaugeStats {
   gauge: '1.5' | '2.5' | '4.0';
   label: string;
   count: number;
+  metodo: 'regressao' | 'razao' | 'sem_dados';
   suggestedK: number;
   suggestedB: number;
   ratioMedio: number;
@@ -537,8 +541,14 @@ export interface CalibrationReport {
   amostrasValidas: number;
   gauges: CalibrationGaugeStats[];
   erroMedioOrcadoGeralPct: number;
+  erroMedioTeoricoGeralPct: number;
   erroMedioCalibradoGeralPct: number;
   reducaoErroPct: number;
+  reducaoSobreTeoricoPct: number;
+  totalOrcadoM: number;
+  totalTeoricoM: number;
+  totalCalibradoSugeridoM: number;
+  totalExecutadoM: number;
 }
 
 function fitGauge(
@@ -553,6 +563,7 @@ function fitGauge(
       gauge,
       label,
       count: 0,
+      metodo: 'sem_dados',
       suggestedK: 1,
       suggestedB: 0,
       ratioMedio: 1,
@@ -571,6 +582,7 @@ function fitGauge(
 
   let k = ratioMedio;
   let b = 0;
+  let metodo: 'regressao' | 'razao' = 'razao';
 
   // Regressão linear simples se houver >= 4 medições com variância suficiente
   if (n >= 4) {
@@ -589,6 +601,7 @@ function fitGauge(
       if (slope >= 0.5 && slope <= 2.2) {
         k = slope;
         b = Math.max(-25, Math.min(40, intercept));
+        metodo = 'regressao';
       }
     }
   }
@@ -620,6 +633,7 @@ function fitGauge(
     gauge,
     label,
     count: n,
+    metodo,
     suggestedK: Number(k.toFixed(3)),
     suggestedB: Number(b.toFixed(1)),
     ratioMedio: Number(ratioMedio.toFixed(3)),
@@ -666,39 +680,61 @@ export function analisarCalibracaoHistorica(
     (m) => m.executado15 + m.executado25 + m.executado40 > 0
   );
 
-  const avgErrOrc =
-    validTotal.length > 0
-      ? (validTotal.reduce((acc, m) => {
-          const exec = m.executado15 + m.executado25 + m.executado40;
-          const orc = m.orcado15 + m.orcado25 + m.orcado40;
-          return acc + (orc > 0 ? Math.abs(exec - orc) / exec : 0);
-        }, 0) /
-          validTotal.length) *
-        100
-      : 0;
+  let totalOrcadoM = 0;
+  let totalTeoricoM = 0;
+  let totalCalibradoSugeridoM = 0;
+  let totalExecutadoM = 0;
 
+  let sumErrOrc = 0;
+  let countOrc = 0;
+  let sumErrTeo = 0;
+  let sumErrCal = 0;
+
+  for (const m of validTotal) {
+    const orc = m.orcado15 + m.orcado25 + m.orcado40;
+    const teo = m.teorico15 + m.teorico25 + m.teorico40;
+    const exec = m.executado15 + m.executado25 + m.executado40;
+    const pred =
+      Math.max(0, m.teorico15 * g15.suggestedK + g15.suggestedB) +
+      Math.max(0, m.teorico25 * g25.suggestedK + g25.suggestedB) +
+      Math.max(0, m.teorico40 * g40.suggestedK + g40.suggestedB);
+
+    totalOrcadoM += orc;
+    totalTeoricoM += teo;
+    totalCalibradoSugeridoM += pred;
+    totalExecutadoM += exec;
+
+    if (orc > 0) {
+      sumErrOrc += Math.abs(exec - orc) / exec;
+      countOrc += 1;
+    }
+    if (teo > 0) {
+      sumErrTeo += Math.abs(exec - teo) / exec;
+    }
+    sumErrCal += Math.abs(exec - pred) / exec;
+  }
+
+  const avgErrOrc = countOrc > 0 ? (sumErrOrc / countOrc) * 100 : 0;
+  const avgErrTeo =
+    validTotal.length > 0 ? (sumErrTeo / validTotal.length) * 100 : 0;
   const avgErrCal =
-    validTotal.length > 0
-      ? (validTotal.reduce((acc, m) => {
-          const exec = m.executado15 + m.executado25 + m.executado40;
-          const pred =
-            Math.max(0, m.teorico15 * g15.suggestedK + g15.suggestedB) +
-            Math.max(0, m.teorico25 * g25.suggestedK + g25.suggestedB) +
-            Math.max(0, m.teorico40 * g40.suggestedK + g40.suggestedB);
-          return acc + Math.abs(exec - pred) / exec;
-        }, 0) /
-          validTotal.length) *
-        100
-      : 0;
+    validTotal.length > 0 ? (sumErrCal / validTotal.length) * 100 : 0;
 
   const reducao = avgErrOrc > 0 ? Math.max(0, avgErrOrc - avgErrCal) : 0;
+  const reducaoTeo = avgErrTeo > 0 ? Math.max(0, avgErrTeo - avgErrCal) : 0;
 
   return {
     amostrasValidas: validTotal.length,
     gauges: [g15, g25, g40],
     erroMedioOrcadoGeralPct: Number(avgErrOrc.toFixed(1)),
+    erroMedioTeoricoGeralPct: Number(avgErrTeo.toFixed(1)),
     erroMedioCalibradoGeralPct: Number(avgErrCal.toFixed(1)),
     reducaoErroPct: Number(reducao.toFixed(1)),
+    reducaoSobreTeoricoPct: Number(reducaoTeo.toFixed(1)),
+    totalOrcadoM: Number(totalOrcadoM.toFixed(1)),
+    totalTeoricoM: Number(totalTeoricoM.toFixed(1)),
+    totalCalibradoSugeridoM: Number(totalCalibradoSugeridoM.toFixed(1)),
+    totalExecutadoM: Number(totalExecutadoM.toFixed(1)),
   };
 }
 
@@ -772,11 +808,18 @@ export function exportarRelatorioFiosExcel(
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumoAoa), 'Calibracao_Formula');
 
   const histAoa = [
-    ['UH / SELO', 'DATA', 'MUNICÍPIO', 'NÚCLEO', 'ÁREA (m²)', 'ORÇ. 1.5m', 'ORC. 2.5m', 'ORC. 4.0m', 'TEO. 1.5m', 'TEO. 2.5m', 'TEO. 4.0m', 'EXEC. 1.5m', 'EXEC. 2.5m', 'EXEC. 4.0m', 'DESVIO ORÇ. TOTAL (%)', 'OBSERVAÇÃO'],
+    ['UH / SELO', 'DATA', 'MUNICÍPIO', 'NÚCLEO', 'ÁREA (m²)', 'ORÇ. 1.5m', 'ORC. 2.5m', 'ORC. 4.0m', 'TEO. 1.5m', 'TEO. 2.5m', 'TEO. 4.0m', 'CAL. TOTAL (m)', 'EXEC. 1.5m', 'EXEC. 2.5m', 'EXEC. 4.0m', 'DESVIO ORÇ. TOTAL (%)', 'DESVIO TEO. (%)', 'DESVIO CAL. (%)', 'OBSERVAÇÃO'],
     ...history.map((m) => {
       const orcTot = m.orcado15 + m.orcado25 + m.orcado40;
+      const teoTot = m.teorico15 + m.teorico25 + m.teorico40;
+      const calTot =
+        Math.max(0, m.teorico15 * params.k15 + params.b15) +
+        Math.max(0, m.teorico25 * params.k25 + params.b25) +
+        Math.max(0, m.teorico40 * params.k40 + params.b40);
       const execTot = m.executado15 + m.executado25 + m.executado40;
-      const desvio = orcTot > 0 ? Number((((execTot - orcTot) / orcTot) * 100).toFixed(1)) : 0;
+      const desvioOrc = orcTot > 0 ? Number((((execTot - orcTot) / orcTot) * 100).toFixed(1)) : 0;
+      const desvioTeo = teoTot > 0 ? Number((((execTot - teoTot) / teoTot) * 100).toFixed(1)) : 0;
+      const desvioCal = calTot > 0 ? Number((((execTot - calTot) / calTot) * 100).toFixed(1)) : 0;
       return [
         m.seloUh,
         m.data,
@@ -789,10 +832,13 @@ export function exportarRelatorioFiosExcel(
         m.teorico15,
         m.teorico25,
         m.teorico40,
+        Number(calTot.toFixed(1)),
         m.executado15,
         m.executado25,
         m.executado40,
-        desvio,
+        desvioOrc,
+        desvioTeo,
+        desvioCal,
         m.observacao,
       ];
     }),
@@ -822,22 +868,23 @@ export function exportarRelatorioFiosPdf(
   const report = analisarCalibracaoHistorica(history);
 
   doc.setFontSize(14);
-  doc.setTextColor(30, 58, 138);
+  doc.setTextColor(15, 28, 63);
   doc.text('RELATÓRIO COMPARATIVO DE FIOS ELÉTRICOS & CALIBRAÇÃO DA FÓRMULA', 14, 16);
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `Emitido em ${new Date().toLocaleString('pt-BR')}  |  Amostras: ${report.amostrasValidas}  |  Erro Médio Orçado: ${report.erroMedioOrcadoGeralPct}%  |  Erro Calibrado: ${report.erroMedioCalibradoGeralPct}%`,
+    `Emitido em ${new Date().toLocaleString('pt-BR')}  |  Amostras: ${report.amostrasValidas}  |  Erro Orçado: ${report.erroMedioOrcadoGeralPct}%  |  Erro Teórico: ${report.erroMedioTeoricoGeralPct}%  |  Erro Calibrado: ${report.erroMedioCalibradoGeralPct}%`,
     14,
     22
   );
 
   autoTable(doc, {
     startY: 27,
-    head: [['Bitola', 'Amostras', 'K Sugerido', 'b (m)', 'Erro Orçado %', 'Erro Teórico %', 'Erro Calibrado %', 'RMSE (m)', 'R²']],
+    head: [['Bitola', 'Amostras', 'Método', 'K Sugerido', 'b (m)', 'Erro Orçado %', 'Erro Teórico %', 'Erro Calibrado %', 'RMSE (m)', 'R²']],
     body: report.gauges.map((g) => [
       g.label,
       g.count,
+      g.metodo === 'regressao' ? 'Regressão' : g.metodo === 'razao' ? 'Razão' : '-',
       g.suggestedK,
       g.suggestedB,
       `${g.mapeOrcadoPct}%`,
@@ -846,23 +893,25 @@ export function exportarRelatorioFiosPdf(
       g.rmseCalibrado,
       g.r2,
     ]),
-    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 8 },
-    bodyStyles: { fontSize: 8 },
+    headStyles: { fillColor: [15, 28, 63], textColor: 255, fontSize: 7.8 },
+    bodyStyles: { fontSize: 7.8 },
     margin: { left: 14, right: 14 },
   });
 
   const y1 = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 65;
   autoTable(doc, {
     startY: y1 + 6,
-    head: [['UH / Selo', 'Data', 'Núcleo', 'Área (m²)', 'Orçado Total (m)', 'Calibrado (m)', 'Executado (m)', 'Desvio Orç. %', 'Desvio Cal. %']],
+    head: [['UH / Selo', 'Data', 'Núcleo', 'Área (m²)', 'Orçado (m)', 'Teórico (m)', 'Calibrado (m)', 'Executado (m)', 'Desvio Orç.', 'Desvio Teo.', 'Desvio Cal.']],
     body: history.map((m) => {
       const orc = m.orcado15 + m.orcado25 + m.orcado40;
+      const teo = m.teorico15 + m.teorico25 + m.teorico40;
       const exec = m.executado15 + m.executado25 + m.executado40;
       const cal =
         Math.max(0, m.teorico15 * params.k15 + params.b15) +
         Math.max(0, m.teorico25 * params.k25 + params.b25) +
         Math.max(0, m.teorico40 * params.k40 + params.b40);
       const dOrc = orc > 0 ? (((exec - orc) / orc) * 100).toFixed(1) + '%' : '-';
+      const dTeo = teo > 0 ? (((exec - teo) / teo) * 100).toFixed(1) + '%' : '-';
       const dCal = cal > 0 ? (((exec - cal) / cal) * 100).toFixed(1) + '%' : '-';
       return [
         m.seloUh,
@@ -870,14 +919,16 @@ export function exportarRelatorioFiosPdf(
         m.nucleo,
         m.areaTotalM2.toFixed(1),
         orc.toFixed(1),
+        teo.toFixed(1),
         cal.toFixed(1),
         exec.toFixed(1),
         dOrc,
+        dTeo,
         dCal,
       ];
     }),
-    headStyles: { fillColor: [5, 150, 105], textColor: 255, fontSize: 7.5 },
-    bodyStyles: { fontSize: 7.2 },
+    headStyles: { fillColor: [5, 150, 105], textColor: 255, fontSize: 7.3 },
+    bodyStyles: { fontSize: 7.1 },
     margin: { left: 14, right: 14 },
   });
 

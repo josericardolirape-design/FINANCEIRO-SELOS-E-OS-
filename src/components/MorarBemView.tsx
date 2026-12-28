@@ -64,6 +64,7 @@ interface MorarBemViewProps {
   onSendToWireCalc: (unit: MorarBemUnit) => void;
   onLinkToSelos: (unit: MorarBemUnit) => void;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
+  embedded?: boolean;
 }
 
 export const MorarBemView: React.FC<MorarBemViewProps> = ({
@@ -76,6 +77,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   onSendToWireCalc,
   onLinkToSelos,
   onToast,
+  embedded = false,
 }) => {
   const pdfRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
@@ -451,106 +453,139 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   };
 
   return (
-    <div
-      className={`space-y-6 rounded-2xl transition-colors ${
-        isDragging ? 'bg-blue-50/70 ring-2 ring-dashed ring-blue-500 p-2' : ''
-      }`}
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!isDragging) setIsDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false);
-      }}
-      onDrop={handleDropPdfs}
-    >
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            Teto R$ 16.200,00 · SINAPI PE · Sem colunas Q e R · Croqui SVG editável
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
-            Otimizador Morar Bem PE
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={pdfRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
-            onChange={handleUploadPdfs}
-            className="hidden"
-          />
-          <input
-            ref={folderRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
-            onChange={handleUploadPdfs}
-            className="hidden"
-            {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
-          />
-          <button
-            type="button"
-            onClick={() => pdfRef.current?.click()}
-            disabled={processing}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
-          >
-            <FileUp className="h-4 w-4" />
-            <span>{processing ? progressMsg || 'Processando...' : 'Importar Laudos PDF'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => folderRef.current?.click()}
-            disabled={processing}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
-            title="Selecionar uma pasta inteira com laudos PDF"
-          >
-            <FolderUp className="h-4 w-4" />
-            <span>Importar Pasta</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCreateManualUh}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Nova UH</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportResumoGeral}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
-          >
-            <Download className="h-4 w-4" />
-            <span>Resumo Geral XLSX</span>
-          </button>
-        </div>
-      </div>
+      <div
+        className={`space-y-5 rounded-2xl transition-colors ${
+          isDragging ? 'bg-[#FDF0EC] ring-2 ring-dashed ring-[#D94826] p-2' : ''
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDragging) setIsDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDragging(false);
+        }}
+        onDrop={handleDropPdfs}
+      >
+        <input
+          ref={pdfRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          onChange={handleUploadPdfs}
+          className="hidden"
+        />
+        <input
+          ref={folderRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          onChange={handleUploadPdfs}
+          className="hidden"
+          {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
+        />
+
+        {embedded ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E8DFD3] bg-white px-4 py-3">
+            <p className="text-xs text-[#5E4B42]">
+              <strong className="font-semibold text-[#2D1B14]">
+                {units.length} unidade(s) carregada(s).
+              </strong>{' '}
+              Para enviar novos PDFs ou pastas, use a aba{' '}
+              <span className="font-semibold text-[#D94826]">Uploads & Arquivos</span>.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCreateManualUh}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E0D3C3] bg-white px-3 text-xs font-semibold text-[#2D1B14] hover:bg-[#F9F3EC] whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Nova UH</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportResumoGeral}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#BCE2C8] bg-[#EDF7F0] px-3 text-xs font-semibold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Resumo Geral XLSX</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p className="text-xs font-medium text-[#857065]">
+                Teto R$ 16.200,00 · SINAPI PE · Sem colunas Q e R · Croqui SVG editável
+              </p>
+              <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
+                Otimizador Morar Bem PE
+              </h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => pdfRef.current?.click()}
+                disabled={processing}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#D94826] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#BE3C1E] whitespace-nowrap"
+              >
+                <FileUp className="h-4 w-4" />
+                <span>{processing ? progressMsg || 'Processando...' : 'Importar Laudos PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => folderRef.current?.click()}
+                disabled={processing}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#F2C3B5] bg-[#FDF0EC] px-3.5 py-2 text-sm font-semibold text-[#9C2F16] transition-colors hover:bg-[#FBE2DA] whitespace-nowrap"
+                title="Selecionar uma pasta inteira com laudos PDF"
+              >
+                <FolderUp className="h-4 w-4" />
+                <span>Importar Pasta</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateManualUh}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-white px-4 py-2 text-sm font-semibold text-[#2D1B14] hover:bg-[#F9F3EC] whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Nova UH</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportResumoGeral}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-4 py-2 text-sm font-semibold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                <span>Resumo Geral XLSX</span>
+              </button>
+            </div>
+          </div>
+        )}
 
       {units.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-900">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-10 text-center">
+          <p className="text-base font-bold text-[#2D1B14]">
             Nenhum laudo carregado ainda
           </p>
-          <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-            Importe um ou mais arquivos PDF de laudos do Morar Bem PE (processamento
-            100% local no navegador) ou crie uma Unidade Habitacional manualmente para
-            montar o croqui, complementos e cálculo de fios.
+          <p className="mx-auto mt-1.5 max-w-lg text-sm text-[#5E4B42]">
+            {embedded
+              ? 'Envie os PDFs ou planilhas de OS na aba "Uploads & Arquivos" acima, ou crie uma Unidade Habitacional manualmente.'
+              : 'Importe um ou mais arquivos PDF de laudos do Morar Bem PE ou crie uma Unidade Habitacional manualmente.'}
           </p>
           <div className="mt-5 flex justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => pdfRef.current?.click()}
-              className="min-h-[42px] rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
-            >
-              Selecionar PDFs
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={() => pdfRef.current?.click()}
+                className="min-h-[42px] rounded-xl bg-[#D94826] px-4 py-2 text-sm font-semibold text-white hover:bg-[#BE3C1E]"
+              >
+                Selecionar PDFs
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCreateManualUh}
-              className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="min-h-[42px] rounded-xl border border-[#E0D3C3] bg-white px-4 py-2 text-sm font-semibold text-[#2D1B14] hover:bg-[#F9F3EC]"
             >
               Criar UH Manual
             </button>
@@ -560,10 +595,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Lista Lateral de UHs */}
           <aside className="space-y-2 lg:col-span-3">
-            <p className="text-xs font-semibold text-slate-500">
-              Unidades Habitacionais ({units.length})
+            <p className="text-xs font-semibold text-[#857065]">
+              Selos / Unidades ({units.length})
             </p>
-            <div className="space-y-2">
+            <div className="space-y-2 max-h-[70vh] overflow-y-auto pr-1">
               {units.map((u) => {
                 const cTot = u.complementos
                   .filter((c) => c.incluir)
@@ -577,22 +612,22 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     onClick={() => setSelectedId(u.id)}
                     className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
                       active
-                        ? 'border-blue-900 bg-blue-50/70'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-[#D94826] bg-[#FDF0EC]'
+                        : 'border-[#E8DFD3] bg-white hover:border-[#D0C0AE]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-blue-950 truncate">
+                      <span className="font-mono text-xs font-bold text-[#2D1B14] truncate">
                         {getSeloUhDisplay(u)}
                       </span>
-                      <span className="font-mono text-[11px] font-medium text-slate-600 tabular-nums shrink-0">
+                      <span className="font-mono text-[11px] font-semibold text-[#5E4B42] tabular-nums shrink-0">
                         {formatCurrencyBRL(vf)}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs font-medium text-slate-800 truncate">
+                    <p className="mt-1 text-xs font-semibold text-[#231611] truncate">
                       {u.cabecalho.proprietario}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                    <p className="mt-0.5 text-[11px] text-[#857065] truncate">
                       {u.cabecalho.cidade} · {u.itens.length} serv. ·{' '}
                       {u.complementos.filter((c) => c.incluir).length} comp.
                     </p>
@@ -606,12 +641,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
           {selected && (
             <section className="space-y-4 lg:col-span-9">
               {/* Barra de Ações da UH */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E8DFD3] bg-white p-4">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-slate-950">
+                  <h2 className="font-display text-lg font-bold text-[#2D1B14]">
                     {getSeloUhDisplay(selected)} · {selected.cabecalho.proprietario}
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-xs text-[#857065]">
                     {selected.cabecalho.poligonal} · {selected.cabecalho.cidade}/
                     {selected.cabecalho.estado} · {selected.cabecalho.auditoriaReconciliacao}
                   </p>
@@ -620,7 +655,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSendToWireCalc(selected)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2D1B14] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3F261C] whitespace-nowrap"
                   >
                     <Ruler className="h-3.5 w-3.5" />
                     <span>Calcular Fios</span>
@@ -628,7 +663,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onLinkToSelos(selected)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     <span>Enviar p/ Selos</span>
@@ -639,7 +674,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       exportarPlanilhaIndividualUh(selected, sinapiDoSeloSelecionado);
                       onToast('Planilha individual da UH baixada.', 'ok');
                     }}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>XLSX UH</span>
@@ -650,7 +685,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       exportarPdfUnificadoUh(selected);
                       onToast('Relatório PDF unificado baixado.', 'ok');
                     }}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>PDF</span>
@@ -661,7 +696,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       baixarSvgCroqui(selected);
                       onToast('Croqui SVG baixado.', 'ok');
                     }}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
                   >
                     <ImageIcon className="h-3.5 w-3.5" />
                     <span>SVG</span>
@@ -669,7 +704,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDeleteUnit(selected)}
-                    className="inline-flex min-h-[36px] items-center justify-center rounded-lg border border-slate-200 px-2.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    className="inline-flex min-h-[36px] items-center justify-center rounded-lg border border-[#E8DFD3] px-2.5 text-[#857065] hover:bg-red-50 hover:text-red-700"
                     aria-label="Excluir UH"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -678,7 +713,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               </div>
 
               {/* Abas Internas */}
-              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5ECE2] p-1">
                 {[
                   { id: 'resumo', label: 'Resumo' },
                   { id: 'laudo', label: `Laudo (${selected.itens.length})` },
@@ -704,8 +739,8 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     }
                     className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                       subTab === t.id
-                        ? 'bg-white text-blue-950 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-[#2D1B14] shadow-sm'
+                        : 'text-[#5E4B42] hover:text-[#231611]'
                     }`}
                   >
                     {t.label}
@@ -716,12 +751,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               {/* SubTab: RESUMO */}
               {subTab === 'resumo' && (
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                    <h3 className="text-sm font-semibold text-slate-900">
+                  <div className="rounded-xl border border-[#E8DFD3] bg-white p-5 space-y-3">
+                    <h3 className="text-sm font-semibold text-[#231611]">
                       Identificação da Unidade
                     </h3>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         Selo / UH (ex.: A01)
                         <div className="mt-1 flex items-center gap-2">
                           <input
@@ -732,15 +767,15 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                 cabecalho: { ...u.cabecalho, selo: e.target.value },
                               }))
                             }
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                            className="w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm text-[#231611]"
                             title="Chave base do Selo usada para isolar a tabela SINAPI (ex.: A, B)"
                           />
-                          <span className="inline-flex min-h-[38px] items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 font-mono text-xs font-bold text-blue-950 whitespace-nowrap shrink-0">
+                          <span className="inline-flex min-h-[38px] items-center rounded-lg border border-[#E8DFD3] bg-[#FDF0EC] px-2.5 font-mono text-xs font-bold text-[#2D1B14] whitespace-nowrap shrink-0">
                             {getSeloUhDisplay(selected)}
                           </span>
                         </div>
                       </label>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         Beneficiário
                         <input
                           value={selected.cabecalho.proprietario}
@@ -753,10 +788,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               },
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                          className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm text-[#231611]"
                         />
                       </label>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         Município
                         <input
                           value={selected.cabecalho.cidade}
@@ -769,10 +804,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               },
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                          className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm text-[#231611]"
                         />
                       </label>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         Poligonal
                         <input
                           value={selected.cabecalho.poligonal}
@@ -785,10 +820,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               },
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                          className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm text-[#231611]"
                         />
                       </label>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         CPF
                         <input
                           value={selected.cabecalho.cpf}
@@ -798,10 +833,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               cabecalho: { ...u.cabecalho, cpf: e.target.value },
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
+                          className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm text-[#231611]"
                         />
                       </label>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-medium text-[#5E4B42]">
                         Diagnóstico WC
                         <select
                           value={classificarStatusWcBinario(
@@ -876,19 +911,19 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     })()}
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                    <h3 className="text-sm font-semibold text-slate-900">
+                  <div className="rounded-xl border border-[#E8DFD3] bg-white p-5 space-y-3">
+                    <h3 className="text-sm font-semibold text-[#231611]">
                       Quadro Resumo Financeiro (Trava {formatCurrencyBRL(selected.limiteOrcamento)})
                     </h3>
-                    <div className="divide-y divide-slate-100 text-sm">
+                    <div className="divide-y divide-[#EFE7DC] text-sm">
                       <div className="flex justify-between py-2.5">
-                        <span className="text-slate-600">Teto do Programa</span>
+                        <span className="text-[#5E4B42]">Teto do Programa</span>
                         <span className="font-mono font-semibold tabular-nums">
                           {formatCurrencyBRL(selected.limiteOrcamento)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between py-2.5">
-                        <span className="text-slate-600">
+                        <span className="text-[#5E4B42]">
                           Valor Original da OS (editável)
                         </span>
                         <input
@@ -903,11 +938,11 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               saldoInicial: Math.max(0, u.limiteOrcamento - v),
                             }));
                           }}
-                          className="w-36 rounded-lg border border-slate-300 px-2.5 py-1 text-right font-mono text-sm font-semibold tabular-nums"
+                          className="w-36 rounded-lg border border-[#D8CBB9] px-2.5 py-1 text-right font-mono text-sm font-semibold tabular-nums"
                         />
                       </div>
                       <div className="flex justify-between py-2.5">
-                        <span className="text-slate-600">
+                        <span className="text-[#5E4B42]">
                           Saldo Disponível Inicial
                         </span>
                         <span className="font-mono tabular-nums">
@@ -920,7 +955,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         </span>
                       </div>
                       <div className="flex justify-between py-2.5">
-                        <span className="text-slate-600">
+                        <span className="text-[#5E4B42]">
                           Complementos Regulamentares
                         </span>
                         <span className="font-mono tabular-nums">
@@ -928,7 +963,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         </span>
                       </div>
                       <div className="flex justify-between py-3 text-base">
-                        <span className="font-semibold text-slate-900">
+                        <span className="font-semibold text-[#231611]">
                           Valor Final Proposto
                         </span>
                         <span
@@ -940,7 +975,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between pt-3">
-                        <span className="text-xs font-medium text-slate-600">
+                        <span className="text-xs font-medium text-[#5E4B42]">
                           Situação do Teto
                         </span>
                         <span
@@ -960,10 +995,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
 
               {/* SubTab: LAUDO ORIGINAL */}
               {subTab === 'laudo' && (
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
                   <table className="w-full min-w-[760px] border-collapse text-xs">
                     <thead>
-                      <tr className="bg-blue-900 text-left text-white">
+                      <tr className="bg-[#2D1B14] text-left text-white">
                         <th className="px-3 py-3 text-center">Cód.</th>
                         <th className="px-3 py-3">Categoria</th>
                         <th className="px-3 py-3">Discriminação</th>
@@ -973,12 +1008,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         <th className="px-3 py-3 text-right">Total</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200">
+                    <tbody className="divide-y divide-[#EFE7DC]">
                       {selected.itens.length === 0 ? (
                         <tr>
                           <td
                             colSpan={7}
-                            className="px-4 py-10 text-center text-sm text-slate-500"
+                            className="px-4 py-10 text-center text-sm text-[#857065]"
                           >
                             Nenhum item extraído do PDF. Você pode ajustar o valor
                             original da OS na aba Resumo ou adicionar complementos.
@@ -986,14 +1021,14 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         </tr>
                       ) : (
                         selected.itens.map((it) => (
-                          <tr key={it.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-2.5 text-center font-mono font-semibold text-blue-900">
+                          <tr key={it.id} className="hover:bg-[#FCF9F4]">
+                            <td className="px-3 py-2.5 text-center font-mono font-semibold text-[#D94826]">
                               {it.codigoSinapi}
                             </td>
-                            <td className="px-3 py-2.5 text-slate-600">
+                            <td className="px-3 py-2.5 text-[#5E4B42]">
                               {it.categoria}
                             </td>
-                            <td className="px-3 py-2.5 text-slate-900">
+                            <td className="px-3 py-2.5 text-[#231611]">
                               {it.descricao}
                             </td>
                             <td className="px-3 py-2.5 text-center">
@@ -1020,9 +1055,9 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               {subTab === 'complementos' && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-slate-600">
+                    <p className="text-xs text-[#5E4B42]">
                       Total ativos:{' '}
-                      <strong className="font-mono text-slate-900">
+                      <strong className="font-mono text-[#231611]">
                         {formatCurrencyBRL(compTotal)}
                       </strong>{' '}
                       · Final:{' '}
@@ -1038,7 +1073,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       <button
                         type="button"
                         onClick={handleRecalcComps}
-                        className="min-h-[36px] rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100"
+                        className="min-h-[36px] rounded-lg border border-[#E8DFD3] bg-[#FDF0EC] px-3 py-1.5 text-xs font-semibold text-[#D94826] hover:bg-[#FBE2DA]"
                       >
                         Auto-otimizar no Teto
                       </button>
@@ -1053,7 +1088,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[920px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-emerald-700 text-left text-white">
@@ -1067,12 +1102,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                           <th className="px-2 py-3 text-center">Rem.</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-[#EFE7DC]">
                         {selected.complementos.length === 0 ? (
                           <tr>
                             <td
                               colSpan={8}
-                              className="px-4 py-10 text-center text-sm text-slate-500"
+                              className="px-4 py-10 text-center text-sm text-[#857065]"
                             >
                               Sem complementos. Clique em &ldquo;Auto-otimizar no
                               Teto&rdquo; ou &ldquo;Adicionar Serviço&rdquo;.
@@ -1080,7 +1115,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                           </tr>
                         ) : (
                           selected.complementos.map((comp) => (
-                            <tr key={comp.id} className="hover:bg-slate-50">
+                            <tr key={comp.id} className="hover:bg-[#FCF9F4]">
                               <td className="px-2 py-2 text-center">
                                 <input
                                   type="checkbox"
@@ -1110,7 +1145,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       ),
                                     }))
                                   }
-                                  className="w-44 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                  className="w-44 rounded border border-[#D8CBB9] bg-white px-2 py-1 text-xs"
                                 >
                                   {LISTA_AMBIENTES_PADRAO.map((a) => (
                                     <option key={a} value={a}>
@@ -1144,7 +1179,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       ),
                                     }));
                                   }}
-                                  className="w-72 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                  className="w-72 rounded border border-[#D8CBB9] bg-white px-2 py-1 text-xs"
                                 >
                                   {Object.values(sinapiDoSeloSelecionado).map((s) => (
                                     <option key={s.codigo} value={s.codigo}>
@@ -1178,7 +1213,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       ),
                                     }));
                                   }}
-                                  className="w-20 rounded border border-slate-300 px-2 py-1 text-right font-mono tabular-nums"
+                                  className="w-20 rounded border border-[#D8CBB9] px-2 py-1 text-right font-mono tabular-nums"
                                 />
                               </td>
                               <td className="px-2 py-2 text-right font-mono tabular-nums">
@@ -1216,7 +1251,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               {subTab === 'memoria' && (
                 <div className="space-y-4">
                   {/* Card OCR do Croqui do PDF */}
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                  <div className="rounded-xl border border-[#E8DFD3] bg-[#FDF0EC]/50 p-4">
                     <input
                       ref={ocrPdfRef}
                       type="file"
@@ -1226,10 +1261,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     />
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <h3 className="text-sm font-semibold text-blue-950">
+                        <h3 className="text-sm font-semibold text-[#2D1B14]">
                           Leitura do Croqui no PDF (OCR)
                         </h3>
-                        <p className="mt-0.5 text-xs text-slate-600">
+                        <p className="mt-0.5 text-xs text-[#5E4B42]">
                           Lê a imagem do croqui na página 2 do laudo PDF para extrair
                           pé-direito (PD), área total, cotas em cm e cômodos como Hall
                           de entrada.
@@ -1239,7 +1274,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         type="button"
                         disabled={ocrBusy}
                         onClick={() => ocrPdfRef.current?.click()}
-                        className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg bg-blue-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                        className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg bg-[#2D1B14] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3F261C] disabled:opacity-60 whitespace-nowrap"
                       >
                         <ScanSearch className="h-4 w-4" />
                         <span>
@@ -1254,13 +1289,13 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       const activeOcr = memRes || savedOcr;
                       if (!activeOcr) return null;
                       return (
-                        <div className="mt-4 grid gap-4 border-t border-blue-200/70 pt-4 md:grid-cols-12">
+                        <div className="mt-4 grid gap-4 border-t border-[#E8DFD3]/70 pt-4 md:grid-cols-12">
                           {memRes?.previewDataUrl && (
                             <div className="md:col-span-5">
                               <img
                                 src={memRes.previewDataUrl}
                                 alt={`Croqui extraído da página ${memRes.pageNumber}`}
-                                className="max-h-64 w-full rounded-lg border border-slate-200 bg-white object-contain"
+                                className="max-h-64 w-full rounded-lg border border-[#E8DFD3] bg-white object-contain"
                               />
                             </div>
                           )}
@@ -1270,7 +1305,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                             }`}
                           >
                             <div className="flex flex-wrap gap-3 font-mono text-slate-800">
-                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                              <span className="rounded border border-[#E8DFD3] bg-white px-2.5 py-1">
                                 PD:{' '}
                                 <strong>
                                   {activeOcr.peDireito
@@ -1278,7 +1313,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     : '—'}
                                 </strong>
                               </span>
-                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                              <span className="rounded border border-[#E8DFD3] bg-white px-2.5 py-1">
                                 Área Total:{' '}
                                 <strong>
                                   {activeOcr.areaTotalM2
@@ -1286,7 +1321,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     : '—'}
                                 </strong>
                               </span>
-                              <span className="rounded border border-slate-200 bg-white px-2.5 py-1">
+                              <span className="rounded border border-[#E8DFD3] bg-white px-2.5 py-1">
                                 Cotas (cm):{' '}
                                 <strong>
                                   {activeOcr.cotasCm.length > 0
@@ -1297,7 +1332,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                             </div>
 
                             {activeOcr.comodosDetectados.length > 0 ? (
-                              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                              <div className="rounded-lg border border-[#E8DFD3] bg-white p-3">
                                 <p className="mb-1.5 font-semibold text-slate-800">
                                   Cômodos detectados ({activeOcr.comodosDetectados.length}):
                                 </p>
@@ -1305,10 +1340,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                   {activeOcr.comodosDetectados.map((c, idx) => (
                                     <div
                                       key={`${c.nome}-${idx}`}
-                                      className="flex items-center justify-between rounded bg-slate-50 px-2.5 py-1 font-mono"
+                                      className="flex items-center justify-between rounded bg-[#FCF9F4] px-2.5 py-1 font-mono"
                                     >
                                       <span className="text-slate-800">{c.nome}</span>
-                                      <span className="font-semibold text-blue-900">
+                                      <span className="font-semibold text-[#D94826]">
                                         {c.areaM2.toFixed(2)} m²
                                         {c.largura && c.comprimento
                                           ? ` (${c.largura.toFixed(2)}×${c.comprimento.toFixed(2)})`
@@ -1319,7 +1354,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                 </div>
                               </div>
                             ) : (
-                              <p className="text-slate-600">
+                              <p className="text-[#5E4B42]">
                                 Nenhum par cômodo + área (m²) reconhecido automaticamente.
                               </p>
                             )}
@@ -1343,7 +1378,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     })()}
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[980px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-amber-600 text-left text-white">
@@ -1361,10 +1396,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                           <th className="px-2 py-3 text-right">Dist. QDC (m)</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-[#EFE7DC]">
                         {selected.ambientes.map((a) => (
-                          <tr key={a.id} className="hover:bg-slate-50">
-                            <td className="px-2.5 py-2 font-medium text-slate-900">
+                          <tr key={a.id} className="hover:bg-[#FCF9F4]">
+                            <td className="px-2.5 py-2 font-medium text-[#231611]">
                               {a.nome}
                             </td>
                             <td className="px-2 py-2 text-right">
@@ -1377,7 +1412,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     largura: Number.parseFloat(e.target.value) || 0,
                                   })
                                 }
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums"
+                                className="w-16 rounded border border-[#D8CBB9] px-1.5 py-1 text-right font-mono tabular-nums"
                               />
                             </td>
                             <td className="px-2 py-2 text-right">
@@ -1390,7 +1425,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     comprimento: Number.parseFloat(e.target.value) || 0,
                                   })
                                 }
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums"
+                                className="w-16 rounded border border-[#D8CBB9] px-1.5 py-1 text-right font-mono tabular-nums"
                               />
                             </td>
                             <td className="px-2 py-2 text-right">
@@ -1403,10 +1438,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     peDireito: Number.parseFloat(e.target.value) || 2.7,
                                   })
                                 }
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums"
+                                className="w-16 rounded border border-[#D8CBB9] px-1.5 py-1 text-right font-mono tabular-nums"
                               />
                             </td>
-                            <td className="px-2 py-2 text-right font-mono font-semibold text-blue-900 tabular-nums">
+                            <td className="px-2 py-2 text-right font-mono font-semibold text-[#D94826] tabular-nums">
                               {a.areaM2.toFixed(2)}
                             </td>
                             <td className="px-2 py-2 text-right font-mono tabular-nums">
@@ -1422,7 +1457,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                     pontosLuz: Number.parseInt(e.target.value, 10) || 0,
                                   })
                                 }
-                                className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono"
+                                className="w-12 rounded border border-[#D8CBB9] px-1 py-1 text-center font-mono"
                               />
                             </td>
                             <td className="px-2 py-2 text-center">
@@ -1436,7 +1471,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       Number.parseInt(e.target.value, 10) || 0,
                                   })
                                 }
-                                className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono"
+                                className="w-12 rounded border border-[#D8CBB9] px-1 py-1 text-center font-mono"
                               />
                             </td>
                             <td className="px-2 py-2 text-center">
@@ -1450,7 +1485,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       Number.parseInt(e.target.value, 10) || 0,
                                   })
                                 }
-                                className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono"
+                                className="w-12 rounded border border-[#D8CBB9] px-1 py-1 text-center font-mono"
                               />
                             </td>
                             <td className="px-2 py-2 text-center">
@@ -1464,7 +1499,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       Number.parseInt(e.target.value, 10) || 0,
                                   })
                                 }
-                                className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono"
+                                className="w-12 rounded border border-[#D8CBB9] px-1 py-1 text-center font-mono"
                               />
                             </td>
                             <td className="px-2 py-2 text-center">
@@ -1478,7 +1513,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       Number.parseInt(e.target.value, 10) || 0,
                                   })
                                 }
-                                className="w-12 rounded border border-slate-300 px-1 py-1 text-center font-mono"
+                                className="w-12 rounded border border-[#D8CBB9] px-1 py-1 text-center font-mono"
                               />
                             </td>
                             <td className="px-2 py-2 text-right">
@@ -1493,7 +1528,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                                       Number.parseFloat(e.target.value) || 2,
                                   })
                                 }
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums"
+                                className="w-16 rounded border border-[#D8CBB9] px-1.5 py-1 text-right font-mono tabular-nums"
                               />
                             </td>
                           </tr>
@@ -1503,7 +1538,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   </div>
 
                   {/* Preview visual seguro do Croqui SVG (via data URI em <img>, sem injeção de HTML bruto) */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="rounded-xl border border-[#E8DFD3] bg-white p-4">
                     <div className="mb-3 flex items-center justify-between">
                       <p className="text-xs font-semibold text-slate-700">
                         Pré-visualização do Croqui Técnico (SVG)
@@ -1511,7 +1546,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       <button
                         type="button"
                         onClick={() => baixarSvgCroqui(selected)}
-                        className="text-xs font-semibold text-blue-900 hover:underline"
+                        className="text-xs font-semibold text-[#D94826] hover:underline"
                       >
                         Baixar arquivo .svg
                       </button>
@@ -1536,12 +1571,12 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       value={sinapiSearch}
                       onChange={(e) => setSinapiSearch(e.target.value)}
                       placeholder="Filtrar por código SINAPI, grupo, descrição ou Selo..."
-                      className="min-h-[38px] w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-600"
+                      className="min-h-[38px] w-full max-w-md rounded-lg border border-[#D8CBB9] bg-white px-3 text-sm outline-none focus:border-blue-600"
                     />
                     <select
                       value={sinapiSeloFilter}
                       onChange={(e) => setSinapiSeloFilter(e.target.value)}
-                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+                      className="min-h-[38px] rounded-lg border border-[#D8CBB9] bg-white px-3 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
                     >
                       <option value="ativo">
                         Selo da UH selecionada (Selo {seloAtivoChave})
@@ -1557,10 +1592,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       <option value="global">Tabela de Referência PE (Base)</option>
                     </select>
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[820px] border-collapse text-xs">
                       <thead>
-                        <tr className="bg-slate-900 text-left text-white">
+                        <tr className="bg-[#2D1B14] text-left text-white">
                           <th className="px-3 py-3 text-center">Selo</th>
                           <th className="px-3 py-3 text-center">Código</th>
                           <th className="px-3 py-3">Categoria</th>
@@ -1570,19 +1605,19 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                           <th className="px-3 py-3 text-center">Ocorrências</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-[#EFE7DC]">
                         {sinapiList.map((s, idx) => (
-                          <tr key={`${s.seloOrigem}-${s.codigo}-${idx}`} className="hover:bg-slate-50">
+                          <tr key={`${s.seloOrigem}-${s.codigo}-${idx}`} className="hover:bg-[#FCF9F4]">
                             <td className="px-3 py-2 text-center font-mono font-bold text-slate-700 whitespace-nowrap">
                               {s.seloOrigem}
                             </td>
-                            <td className="px-3 py-2 text-center font-mono font-semibold text-blue-900">
+                            <td className="px-3 py-2 text-center font-mono font-semibold text-[#D94826]">
                               {s.codigo}
                             </td>
-                            <td className="px-3 py-2 text-slate-600">
+                            <td className="px-3 py-2 text-[#5E4B42]">
                               {s.categoria}
                             </td>
-                            <td className="px-3 py-2 text-slate-900">
+                            <td className="px-3 py-2 text-[#231611]">
                               {s.descricao}
                             </td>
                             <td className="px-3 py-2 text-center font-mono">

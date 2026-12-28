@@ -1,15 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  FileSpreadsheet,
-  FileUp,
-  Ruler,
-  Bath,
-  BarChart3,
-  Cloud,
-  ArrowUpRight,
+  ArrowRight,
   FolderUp,
-  Upload,
+  SlidersHorizontal,
+  Table2,
   GitCompareArrows,
+  Layers,
+  Check,
 } from 'lucide-react';
 import type {
   AppDatabase,
@@ -19,22 +16,14 @@ import type {
   SinapiPriceEntry,
 } from '../types';
 import { formatCurrencyBRL } from '../lib/db';
-import { analisarCalibracaoHistorica } from '../lib/wireEngine';
-import {
-  FOLDER_INPUT_ATTRS,
-  coletarArquivosDoDrop,
-  separarArquivosPorTipo,
-} from '../lib/fileCollector';
-import { importarPlanilhaSelos } from '../lib/selosEngine';
-import { processarLaudoPdf } from '../lib/morarBemEngine';
-import { mesclarPrecosNoBancoPorSelo } from '../lib/sinapiDictionary';
+import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
 
 interface DashboardViewProps {
   db: AppDatabase;
   onNavigate: (route: AppRoute) => void;
   isCloudConnected: boolean;
-  onChangeTetoPrograma: (novoTeto: number) => void;
-  onBatchImport: (payload: {
+  onChangeTetoPrograma: (novoTeto: number, aplicarNasUhs?: boolean) => void;
+  onBatchImport?: (payload: {
     selosRecords: SelosRecord[];
     morarBemUnits: MorarBemUnit[];
     sinapiBanco: Record<string, SinapiPriceEntry>;
@@ -46,545 +35,380 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   db,
   onNavigate,
-  isCloudConnected,
   onChangeTetoPrograma,
   onToast,
-  onBatchImport,
 }) => {
-  const [tetoInput, setTetoInput] = React.useState<string>(
+  const [tetoInput, setTetoInput] = useState<string>(
     String(db.tetoPrograma || 16200)
   );
   React.useEffect(() => {
     setTetoInput(String(db.tetoPrograma || 16200));
   }, [db.tetoPrograma]);
-  const mixedFileRef = React.useRef<HTMLInputElement>(null);
-  const mixedFolderRef = React.useRef<HTMLInputElement>(null);
-  const [batchBusy, setBatchBusy] = React.useState(false);
-  const [batchProgress, setBatchProgress] = React.useState('');
-  const [isDragging, setIsDragging] = React.useState(false);
 
-  const handleMixedBatch = async (rawFiles: File[]) => {
-    const { excelFiles, pdfFiles, ignoredCount } = separarArquivosPorTipo(rawFiles);
-    if (excelFiles.length === 0 && pdfFiles.length === 0) {
-      onToast(
-        'Nenhum arquivo Excel (.xlsx, .xls, .csv) ou PDF encontrado.',
-        'info'
-      );
+  const { rows, summary } = useMemo(
+    () => gerarCruzamentoCompleto(db, db.tetoPrograma || 16200),
+    [db]
+  );
+
+  const parseValor = (raw: string): number => {
+    const s = raw.trim().replace(/[^\d.,]/g, '');
+    if (!s) return NaN;
+    if (s.includes(',') && s.includes('.')) {
+      return Number(s.replace(/\./g, '').replace(',', '.'));
+    }
+    if (s.includes(',')) return Number(s.replace(',', '.'));
+    if (/^\d+\.\d{1,2}$/.test(s)) return Number(s);
+    return Number(s.replace(/\./g, ''));
+  };
+
+  const applyGlobalTeto = (aplicarEmTodos: boolean) => {
+    const n = parseValor(tetoInput);
+    if (!Number.isFinite(n) || n <= 0) {
+      onToast('Informe um valor numérico válido para o teto global.', 'err');
       return;
     }
-
-    setBatchBusy(true);
-    const newSelos: SelosRecord[] = [];
-    const newUnits: MorarBemUnit[] = [];
-    const nextBanco: Record<string, SinapiPriceEntry> = { ...db.sinapiBanco };
-    let nextPorSelo: Record<string, Record<string, SinapiPriceEntry>> = {
-      ...(db.sinapiPorSelo || {}),
-    };
-    let okExcel = 0;
-    let okPdf = 0;
-    let failCount = 0;
-    const total = excelFiles.length + pdfFiles.length;
-    let done = 0;
-
-    try {
-      for (const f of excelFiles) {
-        done += 1;
-        setBatchProgress(`Excel ${done}/${total}: ${f.name}`);
-        try {
-          const res = await importarPlanilhaSelos(f);
-          if (res.records.length > 0) {
-            newSelos.push(...res.records);
-            okExcel += 1;
-          }
-        } catch {
-          failCount += 1;
-        }
-      }
-
-      for (const f of pdfFiles) {
-        done += 1;
-        setBatchProgress(`PDF ${done}/${total}: ${f.name}`);
-        try {
-          const { unit, seloChave, novosPrecos } = await processarLaudoPdf(
-            f,
-            nextBanco,
-            nextPorSelo
-          );
-          newUnits.push(unit);
-          nextPorSelo = mesclarPrecosNoBancoPorSelo(
-            nextPorSelo,
-            seloChave,
-            novosPrecos
-          );
-          novosPrecos.forEach((p) => {
-            if (!nextBanco[p.codigo]) {
-              nextBanco[p.codigo] = { ...p, selo: undefined };
-            }
-          });
-          okPdf += 1;
-        } catch {
-          failCount += 1;
-        }
-      }
-
-      if (newSelos.length > 0 || newUnits.length > 0) {
-        onBatchImport({
-          selosRecords: newSelos,
-          morarBemUnits: newUnits,
-          sinapiBanco: nextBanco,
-          sinapiPorSelo: nextPorSelo,
-        });
-        const parts: string[] = [];
-        if (okExcel > 0) parts.push(`${okExcel} planilha(s) (${newSelos.length} reg.)`);
-        if (okPdf > 0) parts.push(`${okPdf} PDF(s)`);
-        if (failCount > 0) parts.push(`${failCount} erro(s)`);
-        if (ignoredCount > 0) parts.push(`${ignoredCount} ignorado(s)`);
-        onToast(`Importação em lote concluída: ${parts.join(' · ')}.`, 'ok');
-      } else {
-        onToast('Não foi possível extrair dados válidos dos arquivos.', 'err');
-      }
-    } finally {
-      setBatchBusy(false);
-      setBatchProgress('');
-    }
-  };
-
-  const handleMixedInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
-    await handleMixedBatch(files);
-  };
-
-  const handleMixedDrop = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const files = await coletarArquivosDoDrop(e.dataTransfer);
-    await handleMixedBatch(files);
-  };
-  const stats = useMemo(() => {
-    const totalOrcado = db.selosRecords.reduce((a, r) => a + r.valorOrcado, 0);
-    const totalMedido = db.selosRecords.reduce((a, r) => a + r.valorMedido, 0);
-    const saldo = totalOrcado - totalMedido;
-    const pctMedido = totalOrcado > 0 ? (totalMedido / totalOrcado) * 100 : 0;
-    const concluidas = db.selosRecords.filter(
-      (r) => r.statusCategory === 'concluida'
-    ).length;
-    const andamento = db.selosRecords.filter(
-      (r) => r.statusCategory === 'em_andamento'
-    ).length;
-    const aIniciar = db.selosRecords.filter(
-      (r) => r.statusCategory === 'a_iniciar'
-    ).length;
-
-    const totalMbOriginal = db.morarBemUnits.reduce(
-      (a, u) => a + u.valorOriginal,
-      0
+    const fixed = Number(n.toFixed(2));
+    onChangeTetoPrograma(fixed, aplicarEmTodos);
+    onToast(
+      aplicarEmTodos
+        ? `Teto global de ${formatCurrencyBRL(fixed)} aplicado em todos os selos.`
+        : `Teto global atualizado para ${formatCurrencyBRL(fixed)}.`,
+      'ok'
     );
-    const totalMbComp = db.morarBemUnits.reduce(
-      (a, u) =>
-        a +
-        u.complementos
-          .filter((c) => c.incluir)
-          .reduce((s, c) => s + c.valorTotal, 0),
-      0
-    );
+  };
 
-    const wireReport = analisarCalibracaoHistorica(db.wireMeasurements);
+  const hasSelosBase = db.selosRecords.length > 0;
+  const totalBase =
+    rows.length > 0
+      ? summary.somaEstimadoPosAnalise
+      : hasSelosBase
+        ? db.selosRecords.reduce((a, r) => a + r.valorOrcado, 0)
+        : 0;
+  const totalPago =
+    rows.length > 0
+      ? summary.somaValorPago
+      : hasSelosBase
+        ? db.selosRecords.reduce((a, r) => a + r.valorMedido, 0)
+        : 0;
+  const totalSaldo =
+    rows.length > 0 ? summary.somaSaldoAPagar : totalBase - totalPago;
 
-    const wcPendentes = db.wcSurveys.filter(
-      (w) => w.status === 'ausente' || w.status === 'existente_sem_reforma'
-    ).length;
+  const pendenciasTotal =
+    summary.comErroEletricaCount +
+    summary.comErroCalculoCount +
+    summary.omissaoCeramicaWcCount;
 
-    return {
-      totalOrcado,
-      totalMedido,
-      saldo,
-      pctMedido,
-      concluidas,
-      andamento,
-      aIniciar,
-      totalMbOriginal,
-      totalMbComp,
-      wireReport,
-      wcPendentes,
-    };
-  }, [db]);
-
-  const isEmpty =
-    db.selosRecords.length === 0 &&
-    db.morarBemUnits.length === 0 &&
-    db.wireMeasurements.length === 0 &&
-    db.wcSurveys.length === 0;
+  const previewRows = rows.slice(0, 18);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
+      {/* Cabeçalho direto ao ponto */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
-            Visão geral integrada · Atualizado em{' '}
-            {new Date(db.lastModified).toLocaleString('pt-BR')}
+          <p className="text-xs font-medium text-[#857065]">
+            Resumo executivo · Defina o parâmetro global e analise os selos linha a linha
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-            Painel Financeiro e de Engenharia
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
+            Visão Geral de Decisão
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('sync')}
-          className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:self-auto"
-        >
-          <Cloud className="h-4 w-4 text-blue-900" />
-          <span>{isCloudConnected ? 'Nuvem Firestore' : 'Conectar Firestore'}</span>
-        </button>
-      </div>
-
-      {/* KPI Strip (Single-elevation hairline bordered, tabular numerals) */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Valor Orçado (Selos)
-          </p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-slate-950 tabular-nums">
-            {formatCurrencyBRL(stats.totalOrcado)}
-          </p>
-          <p className="mt-1.5 text-xs text-slate-500">
-            {db.selosRecords.length} registro(s) · {stats.concluidas} concluída(s)
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Valor Medido · Execução
-          </p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-blue-900 tabular-nums">
-            {formatCurrencyBRL(stats.totalMedido)}
-          </p>
-          <p className="mt-1.5 font-mono text-xs text-slate-600 tabular-nums">
-            {stats.pctMedido.toFixed(1)}% medido · {stats.andamento} em andamento
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Saldo (Orçado − Medido)
-          </p>
-          <p
-            className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
-              stats.saldo < 0 ? 'text-red-700' : 'text-emerald-800'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('biblioteca')}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#D94826] px-4 text-xs font-bold text-white transition-colors hover:bg-[#BE3C1E] whitespace-nowrap"
           >
-            {formatCurrencyBRL(stats.saldo)}
-          </p>
-          <p className="mt-1.5 text-xs text-slate-600">
-            {stats.saldo < 0
-              ? 'Saldo negativo (atenção)'
-              : 'Saldo disponível positivo'}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-medium text-slate-500">
-            Desvio de Fios Elétricos
-          </p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-slate-950 tabular-nums">
-            {stats.wireReport.amostrasValidas > 0
-              ? `${stats.wireReport.erroMedioOrcadoGeralPct}% → ${stats.wireReport.erroMedioCalibradoGeralPct}%`
-              : '—'}
-          </p>
-          <p className="mt-1.5 text-xs text-slate-500">
-            {stats.wireReport.amostrasValidas > 0
-              ? `${stats.wireReport.amostrasValidas} medição(ões) calibrada(s)`
-              : 'Adicione medições para calibrar'}
-          </p>
+            <FolderUp className="h-4 w-4" />
+            <span>Enviar PDFs / Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('quantitativos')}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-white px-4 text-xs font-semibold text-[#2D1B14] hover:bg-[#F9F3EC] whitespace-nowrap"
+          >
+            <Layers className="h-4 w-4 text-[#C97A16]" />
+            <span>Matriz de Atividades</span>
+          </button>
         </div>
       </div>
 
-      {/* Central de Importação em Lote (Pastas + Múltiplos Excel & PDF) */}
-      <section
-        className={`rounded-xl border border-dashed p-5 transition-colors ${
-          isDragging
-            ? 'border-blue-600 bg-blue-50'
-            : 'border-slate-300 bg-white hover:border-blue-300'
-        }`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!isDragging) setIsDragging(true);
-        }}
-        onDragLeave={(e) => {
-          if (e.currentTarget === e.target) setIsDragging(false);
-        }}
-        onDrop={handleMixedDrop}
-      >
-        <input
-          ref={mixedFileRef}
-          type="file"
-          accept=".xlsx,.xls,.csv,.pdf,application/pdf"
-          multiple
-          onChange={handleMixedInputChange}
-          className="hidden"
-        />
-        <input
-          ref={mixedFolderRef}
-          type="file"
-          multiple
-          onChange={handleMixedInputChange}
-          className="hidden"
-          {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
-        />
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Importar Vários Arquivos ou Pastas Inteiras (Excel + PDF)
-            </h2>
-            <p className="mt-1 text-xs text-slate-600">
-              {batchBusy
-                ? batchProgress || 'Processando lote...'
-                : 'Arraste pastas ou arquivos aqui. Planilhas (.xlsx, .xls, .csv) vão para Selos e laudos (.pdf) vão para Morar Bem automaticamente.'}
-            </p>
+      {/* 1º Passo: PARÂMETRO GLOBAL */}
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-[#D94826]">
+              <SlidersHorizontal className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#2D1B14]">
+                Parâmetro Global · Teto por Selo
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5E4B42]">
+                Vale para todos os selos primeiro. Se precisar ajustar apenas um selo, clique nele dentro da Auditoria.
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={batchBusy}
-              onClick={() => mixedFileRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
-            >
-              <Upload className="h-4 w-4" />
-              <span>{batchBusy ? 'Importando...' : 'Selecionar Arquivos'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={batchBusy}
-              onClick={() => mixedFolderRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
-            >
-              <FolderUp className="h-4 w-4" />
-              <span>Selecionar Pasta</span>
-            </button>
-          </div>
-        </div>
 
-        {/* Caixa rápida do Teto do Programa + Cruzamento */}
-        <div className="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <label
-              htmlFor="dash-teto-input"
-              className="text-xs font-semibold text-slate-800 whitespace-nowrap"
-            >
-              Teto do Programa:
-            </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-semibold text-slate-500">
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-[#D8CBB9] bg-[#FCF9F4] focus-within:border-[#D94826]">
+              <span className="flex items-center border-r border-[#E8DFD3] px-3 text-xs font-bold text-[#857065]">
                 R$
               </span>
               <input
-                id="dash-teto-input"
                 type="text"
                 inputMode="decimal"
                 value={tetoInput}
                 onChange={(e) => setTetoInput(e.target.value)}
-                onBlur={() => {
-                  const s = tetoInput.trim().replace(/[^\d.,]/g, '');
-                  const n =
-                    s.includes(',') && s.includes('.')
-                      ? Number(s.replace(/\./g, '').replace(',', '.'))
-                      : s.includes(',')
-                        ? Number(s.replace(',', '.'))
-                        : /^\d+\.\d{1,2}$/.test(s)
-                          ? Number(s)
-                          : Number(s.replace(/\./g, ''));
-                  if (Number.isFinite(n) && n > 0 && n !== db.tetoPrograma) {
-                    onChangeTetoPrograma(Number(n.toFixed(2)));
-                    onToast(`Teto do programa atualizado para ${formatCurrencyBRL(n)}.`, 'ok');
-                  }
-                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const s = tetoInput.trim().replace(/[^\d.,]/g, '');
-                    const n =
-                      s.includes(',') && s.includes('.')
-                        ? Number(s.replace(/\./g, '').replace(',', '.'))
-                        : s.includes(',')
-                          ? Number(s.replace(',', '.'))
-                          : /^\d+\.\d{1,2}$/.test(s)
-                            ? Number(s)
-                            : Number(s.replace(/\./g, ''));
-                    if (Number.isFinite(n) && n > 0) {
-                      onChangeTetoPrograma(Number(n.toFixed(2)));
-                      onToast(`Teto do programa atualizado para ${formatCurrencyBRL(n)}.`, 'ok');
-                    }
-                  }
+                  if (e.key === 'Enter') applyGlobalTeto(true);
                 }}
-                className="min-h-[36px] w-32 rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 font-mono text-xs font-bold text-slate-950 tabular-nums focus:border-blue-700 focus:outline-none"
+                aria-label="Teto global em reais"
+                className="min-h-[38px] w-28 bg-white px-3 font-mono text-sm font-bold text-[#2D1B14] tabular-nums focus:outline-none"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => applyGlobalTeto(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-4 text-xs font-bold text-white hover:bg-[#3F261C] whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Aplicar em todos</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('cruzamento')}
-            className="inline-flex min-h-[36px] items-center gap-2 self-start rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap sm:self-auto"
-          >
-            <GitCompareArrows className="h-4 w-4" />
-            <span>Cruzar PDF × Excel e Analisar Teto</span>
-          </button>
         </div>
       </section>
 
-      {isEmpty && (
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-8">
-          <h2 className="text-lg font-bold text-slate-950">
-            Comece importando seus arquivos ou cadastrando uma obra
-          </h2>
-          <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
-            Todos os dados ficam salvos localmente no seu navegador (funciona offline
-            no celular) e podem ser sincronizados com o Firebase Firestore da equipe a
-            qualquer momento.
+      {/* 4 Indicadores Essenciais (limpos, sem borda grossa lateral) */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+          <p className="text-xs font-medium text-[#857065]">Total Estimado (Pós-Análise)</p>
+          <p className="mt-1.5 font-mono text-xl font-bold text-[#2D1B14] tabular-nums">
+            {formatCurrencyBRL(totalBase)}
           </p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate('biblioteca')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0f1c3f] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-900"
-            >
-              <FileUp className="h-4 w-4" />
-              <span>Abrir Biblioteca e Enviar Arquivos</span>
-            </button>
+          <p className="mt-1 text-[11px] text-[#5E4B42]">
+            {rows.length} selo(s) avaliado(s)
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+          <p className="text-xs font-medium text-[#857065]">Valor Já Pago / Medido</p>
+          <p className="mt-1.5 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
+            {formatCurrencyBRL(totalPago)}
+          </p>
+          <p className="mt-1 text-[11px] text-[#5E4B42]">
+            {summary.pagosCount} selo(s) com pagamento
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+          <p className="text-xs font-medium text-[#857065]">Saldo a Pagar</p>
+          <p
+            className={`mt-1.5 font-mono text-xl font-bold tabular-nums ${
+              totalSaldo < 0 ? 'text-[#B91C1C]' : 'text-[#2D1B14]'
+            }`}
+          >
+            {formatCurrencyBRL(totalSaldo)}
+          </p>
+          <p className="mt-1 text-[11px] text-[#5E4B42]">
+            {summary.acimaTetoCount > 0
+              ? `${summary.acimaTetoCount} acima do teto`
+              : 'Dentro do teto global'}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+          <p className="text-xs font-medium text-[#857065]">Pendências de Decisão</p>
+          <p
+            className={`mt-1.5 font-mono text-xl font-bold tabular-nums ${
+              pendenciasTotal > 0 ? 'text-[#C97A16]' : 'text-[#2B7A4B]'
+            }`}
+          >
+            {pendenciasTotal}
+          </p>
+          <p className="mt-1 text-[11px] text-[#5E4B42]">
+            {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC ·{' '}
+            {summary.comErroCalculoCount} cálculo
+          </p>
+        </div>
+      </div>
+
+      {/* Tabela Direta estilo Excel (Selos empilhados um abaixo do outro) */}
+      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+        <div className="flex flex-col gap-2 border-b border-[#E8DFD3] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-[#2D1B14]">
+              Selos em Fila ({rows.length})
+            </h2>
+            <p className="text-[11px] text-[#857065]">
+              Memória de cálculo fica oculta para facilitar a leitura — clique em Auditoria para detalhar um selo.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate('cruzamento')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#F2C3B5] bg-[#FDF0EC] px-3 text-xs font-bold text-[#9C2F16] hover:bg-[#FBE2DA] whitespace-nowrap"
             >
-              <GitCompareArrows className="h-4 w-4" />
-              <span>Auditoria OS & Teto</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('quantitativos')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
-            >
-              <Ruler className="h-4 w-4" />
-              <span>Quantitativos de Serviços</span>
+              <GitCompareArrows className="h-3.5 w-3.5" />
+              <span>Abrir Auditoria Completa</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
-      )}
 
-      {/* Module Directory Grid */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {previewRows.length === 0 ? (
+          <div className="p-10 text-center">
+            <p className="text-sm font-bold text-[#2D1B14]">
+              Nenhum selo importado ainda
+            </p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[#5E4B42]">
+              Envie seus PDFs e planilhas Excel na Biblioteca para ver todos os selos empilhados nesta tabela.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('biblioteca')}
+              className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#D94826] px-4 text-xs font-bold text-white hover:bg-[#BE3C1E]"
+            >
+              <FolderUp className="h-4 w-4" />
+              <span>Ir para Biblioteca</span>
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="px-3.5 py-2.5">Selo / UH</th>
+                  <th className="px-3 py-2.5">Beneficiário</th>
+                  <th className="px-3 py-2.5 text-right">PDF</th>
+                  <th className="px-3 py-2.5 text-right">Excel</th>
+                  <th className="px-3 py-2.5 text-right">Pós-Análise</th>
+                  <th className="px-3 py-2.5 text-right">Pago</th>
+                  <th className="px-3 py-2.5 text-right">Saldo</th>
+                  <th className="px-3 py-2.5 text-center">Cerâm. WC</th>
+                  <th className="px-3 py-2.5 text-center">Situação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {previewRows.map((r) => {
+                  const temCer =
+                    r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida;
+                  return (
+                    <tr
+                      key={r.id}
+                      onClick={() => onNavigate('cruzamento')}
+                      className={`cursor-pointer transition-colors hover:bg-[#FBF4EB] ${
+                        r.acimaDoTeto ? 'bg-[#FDF2F2]/60' : ''
+                      }`}
+                    >
+                      <td className="px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap">
+                        {r.selo} · UH {r.uh}
+                      </td>
+                      <td className="px-3 py-2 font-medium text-[#231611] max-w-[200px] truncate">
+                        {r.proprietario}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                        {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                        {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
+                        {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B] whitespace-nowrap">
+                        {formatCurrencyBRL(r.valorPago)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                        {formatCurrencyBRL(r.saldoAPagar)}
+                      </td>
+                      <td className="px-3 py-2 text-center font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            temCer
+                              ? 'text-[#2B7A4B]'
+                              : r.audit.omissaoCeramicaWc
+                                ? 'text-[#C97A16]'
+                                : 'text-[#857065]'
+                          }
+                        >
+                          {temCer ? 'Sim' : r.audit.omissaoCeramicaWc ? 'Omitida' : 'Não'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-center font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            r.acimaDoTeto
+                              ? 'text-[#B91C1C]'
+                              : r.audit.temAlgumErroCalculo || r.audit.eletrica.temProblema
+                                ? 'text-[#C97A16]'
+                                : 'text-[#2B7A4B]'
+                          }
+                        >
+                          {r.acimaDoTeto
+                            ? 'Acima teto'
+                            : r.audit.temAlgumErroCalculo
+                              ? 'Erro cálc.'
+                              : r.audit.eletrica.temProblema
+                                ? 'Alerta elétr.'
+                                : 'OK'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {rows.length > previewRows.length && (
+              <div className="flex items-center justify-between border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-xs text-[#5E4B42]">
+                <span>
+                  Mostrando {previewRows.length} de {rows.length} selos.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('cruzamento')}
+                  className="font-bold text-[#D94826] hover:underline"
+                >
+                  Ver todos os selos →
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Atalhos compactos (sem poluição de cards grandes) */}
+      <div className="grid gap-3 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => onNavigate('biblioteca')}
-          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
+          className="flex items-center justify-between rounded-xl border border-[#E8DFD3] bg-white px-4 py-3 text-left transition-colors hover:border-[#D94826]"
         >
-          <div>
-            <div className="flex items-center justify-between">
-              <FileUp className="h-5 w-5 text-[#0f1c3f]" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">
-              Biblioteca (Uploads)
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Local único para enviar PDFs de OS, pastas de Excel individuais e a planilha consolidada de selos, além de editar laudos e croquis.
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            {db.morarBemUnits.length} PDF(s) · {db.selosRecords.length} reg. Selos
-          </p>
+          <span className="text-xs font-bold text-[#2D1B14]">Biblioteca de Arquivos</span>
+          <span className="font-mono text-[11px] text-[#857065]">
+            {db.morarBemUnits.length} UH · {db.selosRecords.length} selos
+          </span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('cruzamento')}
-          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
-        >
-          <div>
-            <div className="flex items-center justify-between">
-              <GitCompareArrows className="h-5 w-5 text-[#0f1c3f]" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">
-              Auditoria OS & Teto
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Cruzamento PDF × Excel por CPF, erros de cálculo, alertas elétricos, omissão de cerâmica WC, valor pago e trava de R$ 16.200,00.
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            Teto {formatCurrencyBRL(db.tetoPrograma || 16200)}
-          </p>
-        </button>
-
         <button
           type="button"
           onClick={() => onNavigate('quantitativos')}
-          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
+          className="flex items-center justify-between rounded-xl border border-[#E8DFD3] bg-white px-4 py-3 text-left transition-colors hover:border-[#D94826]"
         >
-          <div>
-            <div className="flex items-center justify-between">
-              <FileSpreadsheet className="h-5 w-5 text-[#0f1c3f]" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">
-              Quantitativos de Serviços
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Todos os serviços unificados (fachada, coberta, elétrica, reboco, cerâmicas, forro, pintura e mais), fios elétricos e pesquisa do WC.
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 font-mono text-xs text-slate-500 tabular-nums">
-            11 categorias · {db.wcSurveys.length} vistorias WC
-          </p>
+          <span className="text-xs font-bold text-[#2D1B14]">Quantitativos & Fios</span>
+          <span className="font-mono text-[11px] text-[#857065]">
+            {db.wireMeasurements.length} med. · {db.wcSurveys.length} WC
+          </span>
         </button>
-
         <button
           type="button"
           onClick={() => onNavigate('relatorios')}
-          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
+          className="flex items-center justify-between rounded-xl border border-[#E8DFD3] bg-white px-4 py-3 text-left transition-colors hover:border-[#D94826]"
         >
-          <div>
-            <div className="flex items-center justify-between">
-              <BarChart3 className="h-5 w-5 text-[#0f1c3f]" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">
-              Relatórios Comparativos
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Gráficos em tempo real comparando financeiro, municípios, desvio de
-              fiação e situação sanitária (WC).
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
-            Exportação consolidada em Excel, PDF e SVG
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('sync')}
-          className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:border-blue-300 hover:shadow-sm"
-        >
-          <div>
-            <div className="flex items-center justify-between">
-              <Cloud className="h-5 w-5 text-[#0f1c3f]" />
-              <ArrowUpRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-900" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">
-              Nuvem & Backup
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Cache offline no navegador, sincronização incremental por documento no
-              Firebase Firestore e backup manual JSON.
-            </p>
-          </div>
-          <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
-            {isCloudConnected
-              ? 'Firebase Firestore conectado nesta sessão'
-              : 'Armazenamento local ativo'}
-          </p>
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2D1B14]">
+            <Table2 className="h-3.5 w-3.5 text-[#2B7A4B]" />
+            Relatórios em Tabela
+          </span>
+          <span className="text-[11px] font-semibold text-[#2B7A4B]">XLSX / PDF →</span>
         </button>
       </div>
     </div>

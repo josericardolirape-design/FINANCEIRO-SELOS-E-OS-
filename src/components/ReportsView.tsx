@@ -1,24 +1,11 @@
 import React, { useMemo } from 'react';
 import { Download } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  PieChart,
-  Pie,
-  Cell,
-} from 'recharts';
-import type { AppDatabase } from '../types';
+import type { AppDatabase, OsServiceCategory } from '../types';
 import { formatCurrencyBRL } from '../lib/db';
 import { exportarSelosExcel } from '../lib/selosEngine';
 import { exportarResumoGeralMorarBem } from '../lib/morarBemEngine';
+import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
+import { OS_SERVICE_META } from '../lib/osAuditEngine';
 import {
   analisarCalibracaoHistorica,
   exportarRelatorioFiosExcel,
@@ -30,98 +17,148 @@ interface ReportsViewProps {
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
 }
 
-const STATUS_COLORS = ['#16a34a', '#eab308', '#dc2626', '#94a3b8'];
+const ORDERED_CATEGORIES = (
+  Object.keys(OS_SERVICE_META) as OsServiceCategory[]
+).sort((a, b) => OS_SERVICE_META[a].order - OS_SERVICE_META[b].order);
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
   const byMunicipio = useMemo(() => {
     const map = new Map<
       string,
-      { municipio: string; orcado: number; medido: number; saldo: number }
+      {
+        municipio: string;
+        registros: number;
+        orcado: number;
+        medido: number;
+        saldo: number;
+        concluidas: number;
+        andamento: number;
+        aIniciar: number;
+      }
     >();
     db.selosRecords.forEach((r) => {
       const key = r.municipio.toUpperCase() || 'RECIFE';
       const cur = map.get(key) || {
         municipio: key,
+        registros: 0,
         orcado: 0,
         medido: 0,
         saldo: 0,
+        concluidas: 0,
+        andamento: 0,
+        aIniciar: 0,
       };
+      cur.registros += 1;
       cur.orcado += r.valorOrcado;
       cur.medido += r.valorMedido;
       cur.saldo = cur.orcado - cur.medido;
+      if (r.statusCategory === 'concluida') cur.concluidas += 1;
+      else if (r.statusCategory === 'em_andamento') cur.andamento += 1;
+      else if (r.statusCategory === 'a_iniciar') cur.aIniciar += 1;
       map.set(key, cur);
     });
-    return Array.from(map.values()).slice(0, 10);
+    return Array.from(map.values()).sort((a, b) => b.orcado - a.orcado);
   }, [db.selosRecords]);
 
-  const statusPie = useMemo(() => {
-    const concl = db.selosRecords.filter((r) => r.statusCategory === 'concluida').length;
-    const andam = db.selosRecords.filter((r) => r.statusCategory === 'em_andamento').length;
-    const inic = db.selosRecords.filter((r) => r.statusCategory === 'a_iniciar').length;
-    const vazio = db.selosRecords.filter((r) => r.statusCategory === 'vazio').length;
-    return [
-      { name: 'Concluída', value: concl },
-      { name: 'Em Andamento', value: andam },
-      { name: 'A Iniciar', value: inic },
-      { name: 'Em branco', value: vazio },
-    ].filter((x) => x.value > 0);
-  }, [db.selosRecords]);
+  const municipioTotais = useMemo(
+    () =>
+      byMunicipio.reduce(
+        (acc, m) => ({
+          registros: acc.registros + m.registros,
+          orcado: acc.orcado + m.orcado,
+          medido: acc.medido + m.medido,
+          saldo: acc.saldo + m.saldo,
+          concluidas: acc.concluidas + m.concluidas,
+          andamento: acc.andamento + m.andamento,
+          aIniciar: acc.aIniciar + m.aIniciar,
+        }),
+        {
+          registros: 0,
+          orcado: 0,
+          medido: 0,
+          saldo: 0,
+          concluidas: 0,
+          andamento: 0,
+          aIniciar: 0,
+        }
+      ),
+    [byMunicipio]
+  );
 
-  const wireTrend = useMemo(() => {
-    return db.wireMeasurements
-      .slice()
-      .reverse()
-      .map((m) => {
-        const orc = m.orcado15 + m.orcado25 + m.orcado40;
-        const exec = m.executado15 + m.executado25 + m.executado40;
-        const cal =
-          Math.max(0, m.teorico15 * db.wireFormula.k15 + db.wireFormula.b15) +
-          Math.max(0, m.teorico25 * db.wireFormula.k25 + db.wireFormula.b25) +
-          Math.max(0, m.teorico40 * db.wireFormula.k40 + db.wireFormula.b40);
-        const desvioOrc =
-          orc > 0 ? Number((((exec - orc) / orc) * 100).toFixed(1)) : 0;
-        const desvioCal =
-          cal > 0 ? Number((((exec - cal) / cal) * 100).toFixed(1)) : 0;
-        return {
-          name: m.seloUh.slice(0, 12),
-          desvioOrc,
-          desvioCal,
-        };
+  const { rows: auditRows } = useMemo(
+    () => gerarCruzamentoCompleto(db, db.tetoPrograma || 16200),
+    [db]
+  );
+
+  const compiledRows = useMemo(
+    () => auditRows.filter((r) => r.audit.categorias.length > 0),
+    [auditRows]
+  );
+
+  const activityTotals = useMemo(() => {
+    const totals = new Map<OsServiceCategory, number>();
+    ORDERED_CATEGORIES.forEach((k) => totals.set(k, 0));
+    let grand = 0;
+    compiledRows.forEach((r) => {
+      r.audit.categorias.forEach((c) => {
+        totals.set(c.category, (totals.get(c.category) || 0) + c.totalValor);
+        grand += c.totalValor;
       });
-  }, [db.wireMeasurements, db.wireFormula]);
-
-  const wcBars = useMemo(() => {
-    const counts: Record<string, number> = {
-      Ausente: 0,
-      'Sem reforma': 0,
-      'Com reforma': 0,
-      'Via compl.': 0,
-      Concluído: 0,
-    };
-    db.wcSurveys.forEach((w) => {
-      if (w.status === 'ausente') counts['Ausente']++;
-      else if (w.status === 'existente_sem_reforma') counts['Sem reforma']++;
-      else if (w.status === 'existente_com_reforma') counts['Com reforma']++;
-      else if (w.status === 'atendido_complemento') counts['Via compl.']++;
-      else counts['Concluído']++;
     });
-    return Object.entries(counts).map(([name, total]) => ({ name, total }));
-  }, [db.wcSurveys]);
+    return { totals, grand };
+  }, [compiledRows]);
 
   const wireStats = useMemo(
     () => analisarCalibracaoHistorica(db.wireMeasurements),
     [db.wireMeasurements]
   );
 
+  const wireRows = useMemo(() => {
+    return db.wireMeasurements.map((m) => {
+      const orc = m.orcado15 + m.orcado25 + m.orcado40;
+      const teo = m.teorico15 + m.teorico25 + m.teorico40;
+      const exec = m.executado15 + m.executado25 + m.executado40;
+      const cal =
+        Math.max(0, m.teorico15 * db.wireFormula.k15 + db.wireFormula.b15) +
+        Math.max(0, m.teorico25 * db.wireFormula.k25 + db.wireFormula.b25) +
+        Math.max(0, m.teorico40 * db.wireFormula.k40 + db.wireFormula.b40);
+      const desvioOrc = orc > 0 ? ((exec - orc) / orc) * 100 : 0;
+      const desvioCal = cal > 0 ? ((exec - cal) / cal) * 100 : 0;
+      return { m, orc, teo, cal, exec, desvioOrc, desvioCal };
+    });
+  }, [db.wireMeasurements, db.wireFormula]);
+
+  const wcRows = useMemo(() => {
+    const total = db.wcSurveys.length;
+    const defs = [
+      { label: 'Ausente', count: 0 },
+      { label: 'Existente sem reforma', count: 0 },
+      { label: 'Existente com reforma', count: 0 },
+      { label: 'Atendido via complemento', count: 0 },
+      { label: 'Concluído', count: 0 },
+    ];
+    db.wcSurveys.forEach((w) => {
+      if (w.status === 'ausente') defs[0].count += 1;
+      else if (w.status === 'existente_sem_reforma') defs[1].count += 1;
+      else if (w.status === 'existente_com_reforma') defs[2].count += 1;
+      else if (w.status === 'atendido_complemento') defs[3].count += 1;
+      else defs[4].count += 1;
+    });
+    return defs.map((d) => ({
+      ...d,
+      pct: total > 0 ? (d.count / total) * 100 : 0,
+    }));
+  }, [db.wcSurveys]);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
-            Atualização automática conforme os dados mudam no navegador
+          <p className="text-xs font-medium text-[#857065]">
+            Relatórios em formato de planilha para decisão direta — sem gráficos
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
-            Relatórios Comparativos em Tempo Real
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
+            Relatórios Comparativos
           </h1>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -135,7 +172,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               exportarSelosExcel(db.selosRecords);
               onToast('Selos consolidado exportado.', 'ok');
             }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E0D3C3] bg-white px-3 text-xs font-semibold text-[#2D1B14] hover:bg-[#F7F1E8]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Selos XLSX</span>
@@ -150,7 +187,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               exportarResumoGeralMorarBem(db.morarBemUnits, db.sinapiBanco);
               onToast('Resumo Geral Morar Bem exportado.', 'ok');
             }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E0D3C3] bg-white px-3 text-xs font-semibold text-[#2D1B14] hover:bg-[#F7F1E8]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Morar Bem XLSX</span>
@@ -161,7 +198,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               exportarRelatorioFiosExcel(db.wireMeasurements, db.wireFormula);
               onToast('Relatório de fios XLSX exportado.', 'ok');
             }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-3 text-xs font-bold text-[#1F5A37] hover:bg-[#DDF0E3]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Fios XLSX</span>
@@ -172,7 +209,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               exportarRelatorioFiosPdf(db.wireMeasurements, db.wireFormula);
               onToast('Relatório de fios PDF exportado.', 'ok');
             }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-3 text-xs font-bold text-white hover:bg-[#3F261C]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Fios PDF</span>
@@ -180,144 +217,384 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Chart 1: Orçado x Medido por Município */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Financeiro Selos por Município (R$)
+      {/* 1. Resumo Financeiro por Município */}
+      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+        <div className="border-b border-[#E8DFD3] px-4 py-3">
+          <h2 className="text-sm font-bold text-[#2D1B14]">
+            1. Resumo Financeiro por Município ({byMunicipio.length})
           </h2>
-          {byMunicipio.length === 0 ? (
-            <p className="py-16 text-center text-sm text-slate-500">
-              Importe uma planilha Selos para visualizar este gráfico.
-            </p>
-          ) : (
-            <div className="mt-4 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={byMunicipio}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="municipio" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(val: unknown) => formatCurrencyBRL(Number(val))} />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="orcado" name="Orçado" fill="#334155" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="medido" name="Medido" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
         </div>
-
-        {/* Chart 2: Distribuição de Status */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Distribuição de Status (Coluna I · Análise)
-          </h2>
-          {statusPie.length === 0 ? (
-            <p className="py-16 text-center text-sm text-slate-500">
-              Sem registros de status disponíveis ainda.
-            </p>
-          ) : (
-            <div className="mt-4 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={statusPie}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={90}
-                    label
-                  >
-                    {statusPie.map((_, idx) => (
-                      <Cell
-                        key={`cell-${idx}`}
-                        fill={STATUS_COLORS[idx % STATUS_COLORS.length]}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        {/* Chart 3: Desvio % de Fios Elétricos */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Desvio % de Fios (Orçado vs. Fórmula Calibrada)
-            </h2>
-            {wireStats.amostrasValidas > 0 && (
-              <span className="font-mono text-xs font-semibold text-emerald-800">
-                −{wireStats.reducaoErroPct} p.p. erro
-              </span>
-            )}
+        {byMunicipio.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-[#857065]">
+            Importe uma planilha consolidada Selos na <strong>Biblioteca</strong> para exibir o resumo por município.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="px-3.5 py-2.5">Município</th>
+                  <th className="px-3 py-2.5 text-right">Registros</th>
+                  <th className="px-3 py-2.5 text-right">Orçado</th>
+                  <th className="px-3 py-2.5 text-right">Medido</th>
+                  <th className="px-3 py-2.5 text-right">Saldo</th>
+                  <th className="px-3 py-2.5 text-right">% Medido</th>
+                  <th className="px-3 py-2.5 text-right">Concl.</th>
+                  <th className="px-3 py-2.5 text-right">Andam.</th>
+                  <th className="px-3 py-2.5 text-right">A Iniciar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {byMunicipio.map((m, idx) => {
+                  const pct = m.orcado > 0 ? (m.medido / m.orcado) * 100 : 0;
+                  return (
+                    <tr
+                      key={m.municipio}
+                      className={idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}
+                    >
+                      <td className="px-3.5 py-2 font-bold text-[#2D1B14]">
+                        {m.municipio}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                        {m.registros}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#231611]">
+                        {formatCurrencyBRL(m.orcado)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B]">
+                        {formatCurrencyBRL(m.medido)}
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono tabular-nums ${
+                          m.saldo < 0 ? 'text-[#B91C1C] font-bold' : 'text-[#5E4B42]'
+                        }`}
+                      >
+                        {formatCurrencyBRL(m.saldo)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[#2D1B14]">
+                        {pct.toFixed(1)}%
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B]">
+                        {m.concluidas}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#C97A16]">
+                        {m.andamento}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#857065]">
+                        {m.aIniciar}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono font-bold text-[#2D1B14]">
+                  <td className="px-3.5 py-2.5 font-sans">TOTAL GERAL</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {municipioTotais.registros}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {formatCurrencyBRL(municipioTotais.orcado)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-[#2B7A4B]">
+                    {formatCurrencyBRL(municipioTotais.medido)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {formatCurrencyBRL(municipioTotais.saldo)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {municipioTotais.orcado > 0
+                      ? `${((municipioTotais.medido / municipioTotais.orcado) * 100).toFixed(1)}%`
+                      : '0,0%'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {municipioTotais.concluidas}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {municipioTotais.andamento}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums">
+                    {municipioTotais.aIniciar}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
-          {wireTrend.length === 0 ? (
-            <p className="py-16 text-center text-sm text-slate-500">
-              Adicione medições na aba Fios Elétricos para acompanhar os desvios.
-            </p>
-          ) : (
-            <div className="mt-4 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={wireTrend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} unit="%" />
-                  <Tooltip formatter={(val: unknown) => `${Number(val).toFixed(1)}%`} />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Line
-                    type="monotone"
-                    dataKey="desvioOrc"
-                    name="Desvio Orçado %"
-                    stroke="#dc2626"
-                    strokeWidth={2}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="desvioCal"
-                    name="Desvio Calibrado %"
-                    stroke="#059669"
-                    strokeWidth={2}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
+        )}
+      </section>
 
-        {/* Chart 4: Pesquisa WC */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Panorama da Pesquisa de WC ({db.wcSurveys.length} vistorias)
+      {/* 2. Matriz Resumida Selos × Atividades */}
+      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+        <div className="border-b border-[#E8DFD3] px-4 py-3">
+          <h2 className="text-sm font-bold text-[#2D1B14]">
+            2. Selos × Atividades ({compiledRows.length} selos)
           </h2>
-          {db.wcSurveys.length === 0 ? (
-            <p className="py-16 text-center text-sm text-slate-500">
-              Registre vistorias na aba Pesquisa do WC para visualizar o gráfico.
-            </p>
-          ) : (
-            <div className="mt-4 h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={wcBars}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar
-                    dataKey="total"
-                    name="Unidades"
-                    fill="#1e3a8a"
-                    radius={[4, 4, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+        </div>
+        {compiledRows.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-[#857065]">
+            Envie PDFs ou planilhas OS na <strong>Biblioteca</strong> para gerar o comparativo por atividade.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1140px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="sticky left-0 z-10 bg-[#2D1B14] border-r border-white/10 px-3.5 py-2.5">
+                    Selo / UH
+                  </th>
+                  {ORDERED_CATEGORIES.map((k) => (
+                    <th
+                      key={k}
+                      className="border-r border-white/10 px-2.5 py-2.5 text-right whitespace-nowrap"
+                    >
+                      {OS_SERVICE_META[k].shortLabel}
+                    </th>
+                  ))}
+                  <th className="bg-[#3F261C] px-3 py-2.5 text-right whitespace-nowrap">
+                    Total
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {compiledRows.slice(0, 60).map((r, idx) => {
+                  const catMap = new Map(
+                    r.audit.categorias.map((c) => [c.category, c.totalValor])
+                  );
+                  const tot = r.audit.categorias.reduce(
+                    (a, c) => a + c.totalValor,
+                    0
+                  );
+                  const bg = idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white';
+                  return (
+                    <tr key={r.id} className={bg}>
+                      <td
+                        className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap ${bg}`}
+                      >
+                        {r.selo} · UH {r.uh}
+                      </td>
+                      {ORDERED_CATEGORIES.map((k) => {
+                        const v = catMap.get(k) || 0;
+                        return (
+                          <td
+                            key={k}
+                            className={`border-r border-[#EFE7DC] px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                              v > 0 ? 'text-[#231611]' : 'text-[#C8B9AA]'
+                            }`}
+                          >
+                            {v > 0 ? formatCurrencyBRL(v) : '—'}
+                          </td>
+                        );
+                      })}
+                      <td className="bg-[#FAF2E8] px-3 py-2 text-right font-mono font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                        {formatCurrencyBRL(tot)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono font-bold text-[#2D1B14]">
+                  <td className="sticky left-0 z-10 border-r border-[#E8DFD3] bg-[#F5ECE2] px-3.5 py-2.5 font-sans">
+                    TOTAL GERAL
+                  </td>
+                  {ORDERED_CATEGORIES.map((k) => (
+                    <td
+                      key={k}
+                      className="border-r border-[#E8DFD3] px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap"
+                    >
+                      {formatCurrencyBRL(activityTotals.totals.get(k) || 0)}
+                    </td>
+                  ))}
+                  <td className="bg-[#EADCCB] px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                    {formatCurrencyBRL(activityTotals.grand)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Comparativo de Fios Elétricos & Calibração */}
+      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DFD3] px-4 py-3">
+          <h2 className="text-sm font-bold text-[#2D1B14]">
+            3. Comparativo de Fios Elétricos & Calibração ({wireStats.amostrasValidas} medições)
+          </h2>
+          {wireStats.amostrasValidas > 0 && (
+            <span className="font-mono text-xs font-semibold text-[#2B7A4B]">
+              Erro médio: Orçado {wireStats.erroMedioOrcadoGeralPct.toFixed(1)}% · Teórico{' '}
+              {wireStats.erroMedioTeoricoGeralPct.toFixed(1)}% · Calibrado{' '}
+              {wireStats.erroMedioCalibradoGeralPct.toFixed(1)}%
+            </span>
           )}
         </div>
-      </div>
+        {wireRows.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-[#857065]">
+            Registre medições em <strong>Quantitativos → Fios Elétricos</strong> para gerar este comparativo.
+          </p>
+        ) : (
+          <div className="space-y-4 p-4">
+            <div className="overflow-x-auto rounded-xl border border-[#E8DFD3]">
+              <table className="w-full min-w-[660px] border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                    <th className="px-3 py-2">Bitola</th>
+                    <th className="px-2.5 py-2">Método</th>
+                    <th className="px-2.5 py-2 text-right">K Ativo</th>
+                    <th className="px-2.5 py-2 text-right">K Sugerido</th>
+                    <th className="px-2.5 py-2 text-right">b (m)</th>
+                    <th className="px-2.5 py-2 text-right">Erro Orç.</th>
+                    <th className="px-2.5 py-2 text-right">Erro Teo.</th>
+                    <th className="px-2.5 py-2 text-right">Erro Cal.</th>
+                    <th className="px-2.5 py-2 text-right">R²</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE7DC]">
+                  {wireStats.gauges.map((g, idx) => {
+                    const kAtivo =
+                      g.gauge === '1.5'
+                        ? db.wireFormula.k15
+                        : g.gauge === '2.5'
+                          ? db.wireFormula.k25
+                          : db.wireFormula.k40;
+                    return (
+                      <tr
+                        key={g.gauge}
+                        className={idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}
+                      >
+                        <td className="px-3 py-2 font-bold text-[#2D1B14]">{g.label}</td>
+                        <td className="px-2.5 py-2 text-[#5E4B42]">
+                          {g.metodo === 'regressao'
+                            ? 'Regressão'
+                            : g.metodo === 'razao'
+                              ? 'Razão'
+                              : '—'}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                          {kAtivo.toFixed(3)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14]">
+                          {g.suggestedK.toFixed(3)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                          {g.suggestedB >= 0 ? `+${g.suggestedB.toFixed(1)}` : g.suggestedB.toFixed(1)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#B91C1C]">
+                          {g.mapeOrcadoPct.toFixed(1)}%
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#C97A16]">
+                          {g.mapeTeoricoPct.toFixed(1)}%
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums text-[#2B7A4B]">
+                          {g.mapeCalibradoPct.toFixed(1)}%
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                          {g.r2.toFixed(3)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-[#E8DFD3]">
+              <table className="w-full min-w-[700px] border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#3F261C] text-left font-semibold text-[#F7F1E8]">
+                    <th className="px-3 py-2">Selo / UH</th>
+                    <th className="px-2.5 py-2 text-right">Área (m²)</th>
+                    <th className="px-2.5 py-2 text-right">Orçado (m)</th>
+                    <th className="px-2.5 py-2 text-right">Teórico (m)</th>
+                    <th className="px-2.5 py-2 text-right">Calibrado (m)</th>
+                    <th className="px-2.5 py-2 text-right">Executado (m)</th>
+                    <th className="px-2.5 py-2 text-right">Desv. Orç.</th>
+                    <th className="px-2.5 py-2 text-right">Desv. Cal.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE7DC]">
+                  {wireRows.map((row, idx) => (
+                    <tr
+                      key={row.m.id}
+                      className={idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}
+                    >
+                      <td className="px-3 py-2 font-mono font-bold text-[#2D1B14]">
+                        {row.m.seloUh}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                        {row.m.areaTotalM2.toFixed(1)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono tabular-nums">
+                        {row.orc.toFixed(1)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                        {row.teo.toFixed(1)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14]">
+                        {row.cal.toFixed(1)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums text-[#2B7A4B]">
+                        {row.exec.toFixed(1)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#B91C1C]">
+                        {row.desvioOrc >= 0 ? `+${row.desvioOrc.toFixed(1)}%` : `${row.desvioOrc.toFixed(1)}%`}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums text-[#2B7A4B]">
+                        {row.desvioCal >= 0 ? `+${row.desvioCal.toFixed(1)}%` : `${row.desvioCal.toFixed(1)}%`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 4. Panorama da Pesquisa WC */}
+      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+        <div className="border-b border-[#E8DFD3] px-4 py-3">
+          <h2 className="text-sm font-bold text-[#2D1B14]">
+            4. Panorama de WC ({db.wcSurveys.length} vistorias)
+          </h2>
+        </div>
+        {db.wcSurveys.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-[#857065]">
+            Registre vistorias em <strong>Quantitativos → WC & Cerâmica</strong> para preencher esta tabela.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[420px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="px-3.5 py-2.5">Situação do WC</th>
+                  <th className="px-3 py-2.5 text-right">Quantidade</th>
+                  <th className="px-3.5 py-2.5 text-right">Participação (%)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {wcRows.map((row, idx) => (
+                  <tr
+                    key={row.label}
+                    className={idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}
+                  >
+                    <td className="px-3.5 py-2 font-semibold text-[#2D1B14]">
+                      {row.label}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#231611]">
+                      {row.count}
+                    </td>
+                    <td className="px-3.5 py-2 text-right font-mono tabular-nums text-[#5E4B42]">
+                      {row.pct.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

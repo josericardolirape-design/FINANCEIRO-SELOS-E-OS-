@@ -294,7 +294,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
   return (
     <div
       className={`space-y-6 rounded-2xl transition-colors ${
-        isDragging ? 'bg-blue-50/70 ring-2 ring-dashed ring-blue-500 p-2' : ''
+        isDragging ? 'bg-[#FDF0EC] ring-2 ring-dashed ring-blue-500 p-2' : ''
       }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -307,10 +307,10 @@ export const SelosView: React.FC<SelosViewProps> = ({
     >
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
+          <p className="text-xs font-medium text-[#857065]">
             Resumo_Valores · Abas por Município · Valores_Detalhados (19 colunas)
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#2D1B14]">
             Projeto Valores Selos
           </h1>
         </div>
@@ -337,7 +337,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
             type="button"
             onClick={() => fileRef.current?.click()}
             disabled={importing}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2D1B14] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#3F261C] whitespace-nowrap"
           >
             <Upload className="h-4 w-4" />
             <span>{importing ? progressMsg || 'Lendo...' : 'Importar Excel / CSV'}</span>
@@ -346,7 +346,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
             type="button"
             onClick={() => folderRef.current?.click()}
             disabled={importing}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#E8DFD3] bg-[#FDF0EC] px-3.5 py-2 text-sm font-semibold text-[#D94826] transition-colors hover:bg-[#FBE2DA] whitespace-nowrap"
             title="Selecionar uma pasta inteira com planilhas Excel/CSV"
           >
             <FolderUp className="h-4 w-4" />
@@ -355,7 +355,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
           <button
             type="button"
             onClick={() => setEditing(EMPTY_RECORD())}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-[#FCF9F4] whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             <span>Novo Registro</span>
@@ -372,7 +372,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
       </div>
 
       {/* Linha 4 Consolidado no Topo (espelhando o layout clássico Python) */}
-      <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-900 p-4 text-white sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 rounded-xl border border-[#E8DFD3] bg-[#2D1B14] p-4 text-white sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-xs text-slate-300">
             Total Consolidado ({filtered.length} registros)
@@ -415,7 +415,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
 
       {/* Toolbar: Abas + Busca + Filtros + PDF por Núcleo */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+        <div className="inline-flex items-center gap-1 rounded-lg bg-[#F5ECE2] p-1">
           {[
             { id: 'resumo', label: 'Resumo_Valores' },
             { id: 'detalhado', label: 'Valores_Detalhados' },
@@ -427,8 +427,8 @@ export const SelosView: React.FC<SelosViewProps> = ({
               onClick={() => setTab(item.id as 'resumo' | 'detalhado' | 'municipios')}
               className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 tab === item.id
-                  ? 'bg-white text-blue-950 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-[#2D1B14] shadow-sm'
+                  : 'text-[#5E4B42] hover:text-[#231611]'
               }`}
             >
               {item.label}
@@ -444,14 +444,14 @@ export const SelosView: React.FC<SelosViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar núcleo, quadra/UH, beneficiário..."
-              className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-blue-600 sm:w-64"
+              className="min-h-[38px] w-full rounded-lg border border-[#D8CBB9] bg-white pl-9 pr-3 text-sm text-[#231611] outline-none focus:border-blue-600 sm:w-64"
             />
           </div>
 
           <select
             value={munFilter}
             onChange={(e) => setMunFilter(e.target.value)}
-            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-600"
+            className="min-h-[38px] rounded-lg border border-[#D8CBB9] bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-600"
           >
             <option value="todos">Todos municípios</option>
             {municipios.map((m) => (
@@ -464,7 +464,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-600"
+            className="min-h-[38px] rounded-lg border border-[#D8CBB9] bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-600"
           >
             <option value="todos">Todos status</option>
             <option value="concluida">Concluída</option>
@@ -477,9 +477,9 @@ export const SelosView: React.FC<SelosViewProps> = ({
 
       {/* Relatório PDF Oficial por Núcleo */}
       {nucleos.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E8DFD3] bg-white px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-slate-700">
-            <FileText className="h-4 w-4 text-blue-900" />
+            <FileText className="h-4 w-4 text-[#D94826]" />
             <span>
               Relatório PDF por núcleo (filtra apenas <strong>Em andamento</strong> e{' '}
               <strong>Concluídas</strong>):
@@ -489,7 +489,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
             <select
               value={selectedNucleoPdf || nucleos[0] || ''}
               onChange={(e) => setSelectedNucleoPdf(e.target.value)}
-              className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
+              className="min-h-[36px] rounded-lg border border-[#D8CBB9] bg-white px-3 text-xs font-medium text-slate-800"
             >
               {nucleos.map((n) => (
                 <option key={n} value={n}>
@@ -500,7 +500,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
             <button
               type="button"
               onClick={handleExportPdfNucleo}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2D1B14] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3F261C] whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Baixar PDF</span>
@@ -511,7 +511,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
 
       {/* Content Tables */}
       {tab === 'municipios' ? (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
           <table className="w-full min-w-[720px] border-collapse text-sm">
             <thead>
               <tr className="bg-blue-950 text-left text-xs font-semibold text-white">
@@ -524,12 +524,12 @@ export const SelosView: React.FC<SelosViewProps> = ({
                 <th className="px-4 py-3 text-center">Concl. / And. / A Inic.</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-[#EFE7DC]">
               {municipioBreakdown.length === 0 ? (
                 <tr>
                   <td
                     colSpan={7}
-                    className="px-4 py-12 text-center text-sm text-slate-500"
+                    className="px-4 py-12 text-center text-sm text-[#857065]"
                   >
                     Nenhum município carregado. Importe uma planilha Excel/CSV.
                   </td>
@@ -538,13 +538,13 @@ export const SelosView: React.FC<SelosViewProps> = ({
                 municipioBreakdown.map((m) => (
                   <tr
                     key={m.municipio}
-                    className="cursor-pointer transition-colors hover:bg-slate-50"
+                    className="cursor-pointer transition-colors hover:bg-[#FCF9F4]"
                     onClick={() => {
                       setMunFilter(m.municipio);
                       setTab('resumo');
                     }}
                   >
-                    <td className="px-4 py-3 font-semibold text-slate-900">
+                    <td className="px-4 py-3 font-semibold text-[#231611]">
                       {m.municipio}
                     </td>
                     <td className="px-4 py-3 text-center font-mono tabular-nums">
@@ -565,7 +565,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                     >
                       {formatCurrencyBRL(m.saldo)}
                     </td>
-                    <td className="px-4 py-3 text-center font-mono font-semibold text-blue-900 tabular-nums">
+                    <td className="px-4 py-3 text-center font-mono font-semibold text-[#D94826] tabular-nums">
                       {m.pct.toFixed(1)}%
                     </td>
                     <td className="px-4 py-3 text-center font-mono text-xs text-slate-700 tabular-nums">
@@ -578,28 +578,28 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </table>
         </div>
       ) : tab === 'resumo' ? (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
           <table className="w-full min-w-[920px] border-collapse text-sm">
             <thead>
               <tr className="text-xs font-semibold text-white">
-                <th className="bg-slate-800 px-3 py-3 text-left">[A] Município</th>
-                <th className="bg-blue-900 px-3 py-3 text-left">[B] Núcleo</th>
-                <th className="bg-blue-900 px-3 py-3 text-left">[C] Poligonal</th>
-                <th className="bg-blue-900 px-3 py-3 text-center">[D] Quadra / UH</th>
+                <th className="bg-[#3F261C] px-3 py-3 text-left">[A] Município</th>
+                <th className="bg-[#2D1B14] px-3 py-3 text-left">[B] Núcleo</th>
+                <th className="bg-[#2D1B14] px-3 py-3 text-left">[C] Poligonal</th>
+                <th className="bg-[#2D1B14] px-3 py-3 text-center">[D] Quadra / UH</th>
                 <th className="bg-slate-700 px-3 py-3 text-right">[E] Valor Orçado</th>
                 <th className="bg-blue-600 px-3 py-3 text-right">[F] Valor Medido</th>
                 <th className="bg-emerald-600 px-3 py-3 text-right">[G] SALDO (E - F)</th>
                 <th className="bg-amber-600 px-3 py-3 text-center">[H] % Medição</th>
-                <th className="bg-blue-900 px-3 py-3 text-center">[I] Análise</th>
-                <th className="bg-slate-800 px-3 py-3 text-center">Ações</th>
+                <th className="bg-[#2D1B14] px-3 py-3 text-center">[I] Análise</th>
+                <th className="bg-[#3F261C] px-3 py-3 text-center">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-[#EFE7DC]">
               {filtered.length === 0 ? (
                 <tr>
                   <td
                     colSpan={10}
-                    className="px-4 py-12 text-center text-sm text-slate-500"
+                    className="px-4 py-12 text-center text-sm text-[#857065]"
                   >
                     Nenhum registro encontrado. Importe uma planilha Excel/CSV do
                     Projeto Valores Selos ou clique em &ldquo;Novo Registro&rdquo;.
@@ -613,13 +613,13 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       ? (rec.valorMedido / rec.valorOrcado) * 100
                       : 0;
                   return (
-                    <tr key={rec.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5 text-slate-900">{rec.municipio}</td>
-                      <td className="px-3 py-2.5 font-medium text-slate-900">
+                    <tr key={rec.id} className="hover:bg-[#FCF9F4]">
+                      <td className="px-3 py-2.5 text-[#231611]">{rec.municipio}</td>
+                      <td className="px-3 py-2.5 font-medium text-[#231611]">
                         {rec.nucleo}
                       </td>
-                      <td className="px-3 py-2.5 text-slate-600">{rec.poligonal}</td>
-                      <td className="px-3 py-2.5 text-center font-mono font-semibold text-blue-900 tabular-nums">
+                      <td className="px-3 py-2.5 text-[#5E4B42]">{rec.poligonal}</td>
+                      <td className="px-3 py-2.5 text-center font-mono font-semibold text-[#D94826] tabular-nums">
                         {rec.quadraUh}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">
@@ -637,7 +637,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       >
                         {formatCurrencyBRL(saldo)}
                       </td>
-                      <td className="bg-blue-50/70 px-3 py-2.5 text-center font-mono font-semibold text-blue-900 tabular-nums">
+                      <td className="bg-[#FDF0EC] px-3 py-2.5 text-center font-mono font-semibold text-[#D94826] tabular-nums">
                         {pct.toFixed(1)}%
                       </td>
                       <td
@@ -651,7 +651,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setEditing({ ...rec })}
-                            className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-900"
+                            className="rounded p-1.5 text-[#857065] hover:bg-[#F5ECE2] hover:text-[#D94826]"
                             aria-label="Editar registro"
                           >
                             <Edit3 className="h-4 w-4" />
@@ -659,7 +659,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(rec)}
-                            className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            className="rounded p-1.5 text-[#857065] hover:bg-red-50 hover:text-red-700"
                             aria-label="Excluir registro"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -674,37 +674,37 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </table>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
           <table className="w-full min-w-[1680px] border-collapse text-xs">
             <thead>
               <tr className="text-white">
-                <th className="bg-slate-800 px-2.5 py-3 text-left">[A] Município</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-left">[B] Núcleo</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-left">[C] Poligonal</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[D] Quadra/UH</th>
+                <th className="bg-[#3F261C] px-2.5 py-3 text-left">[A] Município</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-left">[B] Núcleo</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-left">[C] Poligonal</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[D] Quadra/UH</th>
                 <th className="bg-slate-700 px-2.5 py-3 text-right">[E] Orçado</th>
                 <th className="bg-blue-600 px-2.5 py-3 text-right">[F] Medido</th>
                 <th className="bg-emerald-600 px-2.5 py-3 text-right">[G] SALDO</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[H] Col H</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-left">[I] Beneficiário</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[H] Col H</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-left">[I] Beneficiário</th>
                 <th className="bg-slate-700 px-2.5 py-3 text-right">[J] Saldo Exec.</th>
                 <th className="bg-amber-600 px-2.5 py-3 text-center">[K] % Med.</th>
                 <th className="bg-slate-700 px-2.5 py-3 text-right">[L] Retenção</th>
                 <th className="bg-blue-600 px-2.5 py-3 text-right">[M] Vlr Líquido</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[N] BM</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[O] NF</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[P] Liquidação</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[N] BM</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[O] NF</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[P] Liquidação</th>
                 <th className="bg-emerald-600 px-2.5 py-3 text-center">[Q] Pagamento</th>
-                <th className="bg-blue-900 px-2.5 py-3 text-center">[R] Execução</th>
+                <th className="bg-[#2D1B14] px-2.5 py-3 text-center">[R] Execução</th>
                 <th className="bg-slate-600 px-2.5 py-3 text-left">[S] Obs.</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-[#EFE7DC]">
               {filtered.length === 0 ? (
                 <tr>
                   <td
                     colSpan={19}
-                    className="px-4 py-12 text-center text-sm text-slate-500"
+                    className="px-4 py-12 text-center text-sm text-[#857065]"
                   >
                     Nenhum registro detalhado disponível.
                   </td>
@@ -717,11 +717,11 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       ? (rec.valorMedido / rec.valorOrcado) * 100
                       : 0;
                   return (
-                    <tr key={rec.id} className="hover:bg-slate-50">
+                    <tr key={rec.id} className="hover:bg-[#FCF9F4]">
                       <td className="px-2.5 py-2">{rec.municipio}</td>
                       <td className="px-2.5 py-2 font-medium">{rec.nucleo}</td>
                       <td className="px-2.5 py-2">{rec.poligonal}</td>
-                      <td className="px-2.5 py-2 text-center font-mono font-semibold text-blue-900">
+                      <td className="px-2.5 py-2 text-center font-mono font-semibold text-[#D94826]">
                         {rec.quadraUh}
                       </td>
                       <td className="px-2.5 py-2 text-right font-mono tabular-nums">
@@ -768,7 +768,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       <td className="px-2.5 py-2 text-center font-mono">
                         {rec.dataExecucao || '—'}
                       </td>
-                      <td className="px-2.5 py-2 text-slate-600">
+                      <td className="px-2.5 py-2 text-[#5E4B42]">
                         {rec.observacoes || '—'}
                       </td>
                     </tr>
@@ -782,13 +782,13 @@ export const SelosView: React.FC<SelosViewProps> = ({
 
       {/* Modal Adicionar / Editar Registro */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D1B14]/50 p-4 backdrop-blur-[2px]">
           <form
             onSubmit={handleSaveEdit}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#E8DFD3] bg-white p-6 shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-lg font-semibold text-slate-900">
+            <div className="flex items-center justify-between border-b border-[#E8DFD3] pb-3">
+              <h3 className="text-lg font-semibold text-[#231611]">
                 {records.some((r) => r.id === editing.id)
                   ? 'Editar Registro Selos'
                   : 'Novo Registro Selos'}
@@ -796,7 +796,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-[#F5ECE2] hover:text-slate-700"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -811,7 +811,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, municipio: e.target.value.toUpperCase() })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -820,7 +820,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   required
                   value={editing.nucleo}
                   onChange={(e) => setEditing({ ...editing, nucleo: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -830,7 +830,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, poligonal: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -841,7 +841,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                     onChange={(e) =>
                       setEditing({ ...editing, quadra: e.target.value })
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                   />
                 </label>
                 <label className="text-xs font-medium text-slate-700">
@@ -849,7 +849,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   <input
                     value={editing.uh}
                     onChange={(e) => setEditing({ ...editing, uh: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                   />
                 </label>
               </div>
@@ -865,7 +865,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       valorOrcado: Number.parseFloat(e.target.value) || 0,
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -880,7 +880,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                       valorMedido: Number.parseFloat(e.target.value) || 0,
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 font-mono text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -890,7 +890,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, analiseRaw: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 >
                   <option value="">Em branco (traço / indefinido)</option>
                   <option value="Concluída">Concluída</option>
@@ -905,7 +905,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, beneficiario: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -915,7 +915,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, boletimMedicao: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -925,7 +925,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, notaFiscal: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -936,7 +936,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, dataExecucao: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
               <label className="text-xs font-medium text-slate-700">
@@ -946,22 +946,22 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   onChange={(e) =>
                     setEditing({ ...editing, situacaoPagamento: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[#D8CBB9] px-3 py-2 text-sm"
                 />
               </label>
             </div>
 
-            <div className="mt-6 flex justify-end gap-3 border-t border-slate-200 pt-4">
+            <div className="mt-6 flex justify-end gap-3 border-t border-[#E8DFD3] pt-4">
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="min-h-[40px] rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] rounded-lg border border-[#D8CBB9] px-4 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4]"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] rounded-lg bg-blue-900 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                className="min-h-[40px] rounded-lg bg-[#2D1B14] px-5 py-2 text-sm font-semibold text-white hover:bg-[#3F261C]"
               >
                 Salvar
               </button>
@@ -992,11 +992,11 @@ export const SelosView: React.FC<SelosViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-semibold text-slate-900">
+          <div className="w-full max-w-md rounded-xl border border-[#E8DFD3] bg-white p-6 shadow-xl">
+            <h3 className="text-base font-semibold text-[#231611]">
               Como deseja importar {replacePrompt.filesCount > 1 ? 'as planilhas' : 'a planilha'}?
             </h3>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            <p className="mt-2 text-sm leading-relaxed text-[#5E4B42]">
               Encontrados <strong>{replacePrompt.records.length}</strong> registro(s) em{' '}
               {replacePrompt.summaryLabel}. Escolha se deseja{' '}
               <strong>Adicionar</strong> aos {records.length} registros existentes ou{' '}
@@ -1006,7 +1006,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
               <button
                 type="button"
                 onClick={() => setReplacePrompt(null)}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] rounded-lg border border-[#D8CBB9] bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-[#FCF9F4]"
               >
                 Cancelar
               </button>
@@ -1034,7 +1034,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
                   );
                   setReplacePrompt(null);
                 }}
-                className="min-h-[40px] rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                className="min-h-[40px] rounded-lg bg-[#2D1B14] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3F261C]"
               >
                 Substituir base
               </button>

@@ -3,7 +3,7 @@ import {
   LayoutDashboard,
   FolderOpen,
   Layers,
-  BarChart3,
+  Table2,
   Cloud,
   CheckCircle2,
   AlertCircle,
@@ -68,7 +68,7 @@ const NAV_ITEMS: Array<{
   { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
   { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
   { id: 'quantitativos', label: 'Quantitativos', shortLabel: 'Serviços', icon: Layers },
-  { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: BarChart3 },
+  { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: Table2 },
   { id: 'sync', label: 'Nuvem', shortLabel: 'Nuvem', icon: Cloud },
 ];
 
@@ -497,10 +497,10 @@ export default function App() {
 
   if (isCheckingAuth || !dbReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="flex min-h-screen items-center justify-center bg-[#FCF9F4]">
         <div className="text-center">
-          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-blue-900 border-t-transparent" />
-          <p className="mt-3 text-sm font-medium text-slate-600">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-[#D94826] border-t-transparent" />
+          <p className="mt-3 text-sm font-medium text-[#5E4B42]">
             Carregando Análise Serviços OS...
           </p>
         </div>
@@ -524,20 +524,20 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f3f6fb] text-slate-900">
+    <div className="min-h-screen bg-[#FCF9F4] text-[#231611]">
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-64 shrink-0 flex-col bg-[#0f1c3f] text-slate-200 shadow-lg lg:flex">
+        <aside className="no-print hidden w-64 shrink-0 flex-col bg-[#2D1B14] text-[#EFE6DD] shadow-lg lg:flex">
           <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/20 text-blue-200 ring-1 ring-blue-400/30 font-display text-xs font-bold">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D94826] text-white font-display text-sm font-extrabold shadow-sm">
               OS
             </div>
             <div className="min-w-0">
-              <p className="truncate font-display text-sm font-bold leading-tight tracking-tight text-white">
+              <p className="truncate font-display text-sm font-extrabold leading-tight tracking-tight text-white">
                 Análise Serviços OS
               </p>
-              <p className="truncate text-[11px] text-blue-200/70">
-                Auditoria & Teto R$ 16.200
+              <p className="truncate text-[11px] text-[#DECFC3]">
+                Decisão rápida · Teto R$ 16.200
               </p>
             </div>
           </div>
@@ -550,15 +550,15 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setRoute(item.id)}
-                  className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium transition-all whitespace-nowrap ${
+                  className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition-all whitespace-nowrap ${
                     active
-                      ? 'bg-white/15 text-white shadow-sm ring-1 ring-white/15'
-                      : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                      ? 'bg-[#D94826] text-white shadow-sm'
+                      : 'text-[#E7D9CD] hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <item.icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-blue-300' : 'text-slate-400'
+                      active ? 'text-white' : 'text-[#C8B2A2]'
                     }`}
                   />
                   <span>{item.label}</span>
@@ -570,9 +570,9 @@ export default function App() {
           <div className="border-t border-white/10 p-4 space-y-3">
             <PWAInstallButton dark />
             {user && (
-              <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-                <p className="truncate text-[11px] text-slate-300">
+              <div className="flex items-center gap-2 rounded-xl bg-white/8 px-3 py-2">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#4ADE80]" />
+                <p className="truncate text-[11px] text-[#EFE6DD]">
                   {user.email || user.displayName}
                 </p>
               </div>
@@ -583,13 +583,13 @@ export default function App() {
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar */}
-          <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 shadow-xs backdrop-blur-md sm:h-16 sm:px-6">
+          <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#E8DFD3] bg-[#FFFDF9]/95 px-4 backdrop-blur-md sm:h-16 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5 text-sm">
-              <span className="font-display font-bold text-blue-950 lg:hidden whitespace-nowrap shrink-0">
+              <span className="font-display font-extrabold text-[#2D1B14] lg:hidden whitespace-nowrap shrink-0">
                 Análise OS
               </span>
-              <span className="text-slate-300 lg:hidden">/</span>
-              <span className="truncate font-semibold text-slate-900">
+              <span className="text-[#C8B2A2] lg:hidden">/</span>
+              <span className="truncate font-display font-bold text-[#231611] text-[15px]">
                 {ROUTE_TITLES[route]}
               </span>
             </div>
@@ -599,17 +599,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setRoute('relatorios')}
-                className="inline-flex min-h-[36px] items-center justify-center rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+                className="inline-flex min-h-[36px] items-center justify-center rounded-lg p-2 text-[#5E4B42] hover:bg-[#F5ECE2] lg:hidden"
                 aria-label="Relatórios"
               >
-                <BarChart3 className="h-5 w-5" />
+                <Table2 className="h-5 w-5" />
               </button>
               <button
                 type="button"
                 onClick={() => setRoute('sync')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E0D3C3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D1B14] hover:bg-[#F9F3EC] whitespace-nowrap"
               >
-                <Cloud className="h-4 w-4 text-blue-900" />
+                <Cloud className="h-4 w-4 text-[#2B7A4B]" />
                 <span className="hidden sm:inline">
                   {user ? 'Firestore ativo' : 'Conectar Nuvem'}
                 </span>
@@ -618,16 +618,26 @@ export default function App() {
           </header>
 
           {/* Main Content */}
-          <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:py-8 lg:pb-10">
+          <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 pb-24 sm:px-6 lg:py-6 lg:pb-10">
             {route === 'dashboard' && (
               <DashboardView
                 db={db}
                 onNavigate={setRoute}
                 isCloudConnected={Boolean(user)}
-                onChangeTetoPrograma={(novoTeto) => {
+                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
                   setDb((prev) => ({
                     ...prev,
                     tetoPrograma: novoTeto,
+                    morarBemUnits: aplicarNasUhs
+                      ? prev.morarBemUnits.map((u) => ({
+                          ...u,
+                          limiteOrcamento: novoTeto,
+                          saldoInicial: Number(
+                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
+                          ),
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      : prev.morarBemUnits,
                     lastModified: new Date().toISOString(),
                   }));
                 }}
@@ -807,7 +817,7 @@ export default function App() {
 
       {/* Mobile Fixed Bottom Tab Bar (thumb-zone, <= 15% viewport height with header) */}
       <nav
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md pb-safe lg:hidden"
         aria-label="Navegação inferior"
       >
         {MOBILE_BOTTOM_TABS.map((id) => {
@@ -819,7 +829,7 @@ export default function App() {
               type="button"
               onClick={() => setRoute(id)}
               className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 transition-colors ${
-                active ? 'text-blue-900' : 'text-slate-500'
+                active ? 'text-[#D94826]' : 'text-[#857065]'
               }`}
             >
               <item.icon className="h-5 w-5" />
@@ -835,12 +845,12 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed right-4 top-16 z-50 flex max-w-sm items-start gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${
+          className={`fixed right-4 top-16 z-50 flex max-w-sm items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg ${
             toast.tone === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              ? 'border-[#BCE2C8] bg-[#EDF7F0] text-[#1F5A37]'
               : toast.tone === 'err'
-                ? 'border-red-200 bg-red-50 text-red-900'
-                : 'border-blue-200 bg-blue-50 text-blue-950'
+                ? 'border-[#F5C2C2] bg-[#FDF2F2] text-[#991B1B]'
+                : 'border-[#F6DBA2] bg-[#FEF6E6] text-[#8A500B]'
           }`}
         >
           {toast.tone === 'ok' ? (

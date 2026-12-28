@@ -56,52 +56,17 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   }, [initialTab]);
 
   const [search, setSearch] = useState('');
-  const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
     [db]
   );
 
-  // Compila todos os serviços (PDF ou OS Excel) para todas as 11 categorias
   const compiledRows = useMemo(
     () => rows.filter((r) => r.audit.categorias.length > 0),
     [rows]
-  );
-
-  const categoryTotals = useMemo(() => {
-    const map = new Map<
-      OsServiceCategory,
-      { total: number; units: number; items: number }
-    >();
-    ORDERED_CATEGORIES.forEach((c) => map.set(c, { total: 0, units: 0, items: 0 }));
-
-    for (const r of compiledRows) {
-      for (const c of r.audit.categorias) {
-        const cur = map.get(c.category);
-        if (!cur) continue;
-        cur.total += c.totalValor;
-        cur.units += 1;
-        cur.items += c.count;
-      }
-    }
-
-    return ORDERED_CATEGORIES.map((category) => {
-      const v = map.get(category)!;
-      return {
-        category,
-        meta: OS_SERVICE_META[category],
-        total: Number(v.total.toFixed(2)),
-        units: v.units,
-        items: v.items,
-      };
-    });
-  }, [compiledRows]);
-
-  const grandTotal = useMemo(
-    () => categoryTotals.reduce((acc, c) => acc + c.total, 0),
-    [categoryTotals]
   );
 
   const filteredRows = useMemo(() => {
@@ -123,10 +88,24 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
     });
   }, [compiledRows, selectedCat, search]);
 
+  const columnTotals = useMemo(() => {
+    const totals = new Map<OsServiceCategory, number>();
+    ORDERED_CATEGORIES.forEach((k) => totals.set(k, 0));
+    let grand = 0;
+
+    for (const r of filteredRows) {
+      for (const c of r.audit.categorias) {
+        totals.set(c.category, (totals.get(c.category) || 0) + c.totalValor);
+        grand += c.totalValor;
+      }
+    }
+    return { totals, grand };
+  }, [filteredRows]);
+
   const handleExport = () => {
     if (compiledRows.length === 0) {
       onToast(
-        'Envie os laudos PDF ou planilhas OS na aba Biblioteca antes de exportar.',
+        'Envie os laudos PDF ou planilhas OS na Biblioteca antes de exportar.',
         'info'
       );
       return;
@@ -134,29 +113,37 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
 
     const wb = XLSX.utils.book_new();
     const header = [
-      'CPF',
       'SELO',
       'UH',
+      'CPF',
       'BENEFICIÁRIO',
       ...ORDERED_CATEGORIES.map((k) => `${OS_SERVICE_META[k].label} (R$)`),
-      'TOTAL SERVIÇOS (R$)',
+      'TOTAL (R$)',
     ];
     const body = filteredRows.map((r) => {
       const m = new Map(r.audit.categorias.map((c) => [c.category, c.totalValor]));
       const tot = r.audit.categorias.reduce((a, c) => a + c.totalValor, 0);
       return [
-        r.cpf,
         r.selo,
         r.uh,
+        r.cpf,
         r.proprietario,
         ...ORDERED_CATEGORIES.map((k) => m.get(k) || 0),
         Number(tot.toFixed(2)),
       ];
     });
+    const footer = [
+      'TOTAL GERAL',
+      '',
+      '',
+      `${filteredRows.length} selo(s)`,
+      ...ORDERED_CATEGORIES.map((k) => Number((columnTotals.totals.get(k) || 0).toFixed(2))),
+      Number(columnTotals.grand.toFixed(2)),
+    ];
     XLSX.utils.book_append_sheet(
       wb,
-      XLSX.utils.aoa_to_sheet([header, ...body]),
-      'Quantitativos_Servicos'
+      XLSX.utils.aoa_to_sheet([header, ...body, footer]),
+      'Matriz_Selos_Atividades'
     );
 
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -166,31 +153,30 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Quantitativos_Todos_Servicos_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = `Matriz_Selos_Atividades_${new Date().toISOString().slice(0, 10)}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    onToast('Planilha de quantitativos de todos os serviços exportada.', 'ok');
+    onToast('Planilha Matriz Selos × Atividades exportada.', 'ok');
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
-            Visão unificada de todos os serviços orçados · Elétrica · WC & Cerâmica · Preços por selo
+          <p className="text-xs font-medium text-[#857065]">
+            Selos um abaixo do outro e atividades em colunas como no Excel · clique em uma linha para abrir a memória
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
             Quantitativos de Serviços
           </h1>
         </div>
 
-        {/* Sub-abas unificadas */}
-        <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-xs self-start lg:self-auto">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E8DFD3] bg-white p-1 self-start lg:self-auto">
           {(
             [
-              ['servicos', 'Todos os Serviços', Layers],
+              ['servicos', 'Matriz por Selo', Layers],
               ['fios', 'Fios Elétricos', Ruler],
               ['wc', 'WC & Cerâmica', Bath],
             ] as Array<[QuantitativosTab, string, React.FC<{ className?: string }>]>
@@ -201,8 +187,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
               onClick={() => setTab(id)}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
                 tab === id
-                  ? 'bg-[#0f1c3f] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                  ? 'bg-[#2D1B14] text-white'
+                  : 'text-[#5E4B42] hover:bg-[#F7F1E8] hover:text-[#2D1B14]'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -213,119 +199,89 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
       </div>
 
       {tab === 'servicos' && (
-        <div className="space-y-6">
-          {/* Resumo clicável de TODAS as 11 categorias */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <button
-              type="button"
-              onClick={() => setSelectedCat('todas')}
-              className={`rounded-2xl border p-4 text-left transition-all shadow-xs ${
-                selectedCat === 'todas'
-                  ? 'border-[#0f1c3f] bg-[#0f1c3f] text-white'
-                  : 'border-slate-200/90 bg-white text-slate-900 hover:border-blue-300'
-              }`}
-            >
-              <p
-                className={`text-xs font-medium ${
-                  selectedCat === 'todas' ? 'text-blue-200' : 'text-slate-500'
-                }`}
+        <div className="space-y-4">
+          {/* Barra compacta de busca, filtro opcional e exportação */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative w-full sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#857065]" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filtrar CPF, selo ou beneficiário..."
+                  className="min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] pl-9 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <select
+                value={selectedCat}
+                onChange={(e) =>
+                  setSelectedCat(e.target.value as OsServiceCategory | 'todas')
+                }
+                aria-label="Filtrar por atividade"
+                className="min-h-[38px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
               >
-                Todos os Serviços ({compiledRows.length} UHs)
-              </p>
-              <p className="mt-1.5 font-mono text-lg font-bold tabular-nums">
-                {formatCurrencyBRL(grandTotal)}
-              </p>
-              <p
-                className={`mt-1 text-[11px] ${
-                  selectedCat === 'todas' ? 'text-blue-100/80' : 'text-slate-500'
-                }`}
-              >
-                Clique em qualquer categoria para filtrar
-              </p>
-            </button>
-
-            {categoryTotals.map((c) => {
-              const active = selectedCat === c.category;
-              return (
-                <button
-                  key={c.category}
-                  type="button"
-                  onClick={() => setSelectedCat(active ? 'todas' : c.category)}
-                  className={`rounded-2xl border p-4 text-left transition-all shadow-xs ${
-                    active
-                      ? 'border-blue-700 bg-blue-50 ring-2 ring-blue-100'
-                      : 'border-slate-200/90 bg-white hover:border-blue-300'
-                  }`}
-                >
-                  <p className="text-xs font-semibold text-slate-700">
-                    {c.meta.label}
-                  </p>
-                  <p className="mt-1.5 font-mono text-lg font-bold text-slate-950 tabular-nums">
-                    {formatCurrencyBRL(c.total)}
-                  </p>
-                  <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">
-                    {c.units} UH(s) · {c.items} item(ns)
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Barra de busca e exportação */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar por CPF, selo, UH ou beneficiário..."
-                className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-700 focus:bg-white focus:outline-none"
-              />
+                <option value="todas">Todas as atividades (11 colunas)</option>
+                {ORDERED_CATEGORIES.map((k) => (
+                  <option key={k} value={k}>
+                    Apenas selos com {OS_SERVICE_META[k].label}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
-            >
-              <Download className="h-4 w-4" />
-              <span>Exportar Quantitativos XLSX</span>
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="font-mono text-xs font-bold text-[#2D1B14] tabular-nums hidden md:inline">
+                Total: {formatCurrencyBRL(columnTotals.grand)}
+              </span>
+              <button
+                type="button"
+                onClick={handleExport}
+                className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-4 text-xs font-bold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                <span>Exportar XLSX</span>
+              </button>
+            </div>
           </div>
 
-          {/* Matriz completa de serviços por CPF / Selo */}
+          {/* Matriz Excel direta: Selos em linhas × Atividades em colunas */}
           {compiledRows.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center shadow-xs">
-              <p className="text-base font-semibold text-slate-900">
-                Nenhum quantitativo de serviço compilado ainda
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-10 text-center">
+              <p className="text-base font-bold text-[#2D1B14]">
+                Nenhum serviço compilado ainda
               </p>
-              <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-                Importe os laudos PDF ou planilhas individuais de OS na aba{' '}
-                <strong>Biblioteca</strong> para auditar e comparar todas as categorias de serviço por CPF.
+              <p className="mx-auto mt-1.5 max-w-lg text-sm text-[#5E4B42]">
+                Importe os laudos PDF ou planilhas Excel na aba{' '}
+                <strong>Biblioteca</strong> para montar a tabela de selos × atividades.
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+            <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1180px] border-collapse text-xs">
+                <table className="w-full min-w-[1220px] border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#0f1c3f] text-left font-semibold text-white">
-                      <th className="px-3.5 py-3 sticky left-0 bg-[#0f1c3f] z-10">
-                        Selo / CPF
+                    <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                      <th className="sticky left-0 z-10 bg-[#2D1B14] px-3.5 py-3 border-r border-white/10">
+                        Selo / UH
                       </th>
-                      <th className="px-3 py-3">Beneficiário</th>
+                      <th className="px-3 py-3 border-r border-white/10">Beneficiário</th>
                       {ORDERED_CATEGORIES.map((k) => (
-                        <th key={k} className="px-2.5 py-3 text-right whitespace-nowrap">
+                        <th
+                          key={k}
+                          className="px-2.5 py-3 text-right whitespace-nowrap border-r border-white/10"
+                        >
                           {OS_SERVICE_META[k].shortLabel}
                         </th>
                       ))}
-                      <th className="px-3 py-3 text-right whitespace-nowrap">Total</th>
-                      <th className="px-2 py-3 w-8" />
+                      <th className="px-3 py-3 text-right whitespace-nowrap bg-[#3F261C]">
+                        Total
+                      </th>
+                      <th className="px-2 py-3 w-8 text-center">Mem.</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredRows.map((r) => {
+                  <tbody className="divide-y divide-[#EFE7DC]">
+                    {filteredRows.map((r, idx) => {
                       const catMap = new Map(
                         r.audit.categorias.map((c) => [c.category, c])
                       );
@@ -334,21 +290,24 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                         0
                       );
                       const isExp = expandedId === r.id;
+                      const rowBg = idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white';
                       return (
                         <React.Fragment key={r.id}>
                           <tr
                             onClick={() => setExpandedId(isExp ? null : r.id)}
-                            className="cursor-pointer hover:bg-blue-50/40"
+                            className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
                           >
-                            <td className="px-3.5 py-2.5 sticky left-0 bg-white z-10 border-r border-slate-100">
-                              <p className="font-mono font-bold text-slate-900">
+                            <td
+                              className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 whitespace-nowrap ${rowBg}`}
+                            >
+                              <p className="font-mono font-bold text-[#2D1B14]">
                                 {r.selo} · UH {r.uh}
                               </p>
-                              <p className="font-mono text-[10px] text-slate-500">
+                              <p className="font-mono text-[10px] text-[#857065]">
                                 {r.cpf}
                               </p>
                             </td>
-                            <td className="px-3 py-2.5 font-medium text-slate-800 max-w-[180px] truncate">
+                            <td className="border-r border-[#EFE7DC] px-3 py-2 font-medium text-[#231611] max-w-[175px] truncate">
                               {r.proprietario}
                             </td>
                             {ORDERED_CATEGORIES.map((k) => {
@@ -356,50 +315,53 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                               return (
                                 <td
                                   key={k}
-                                  className={`px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
-                                    v > 0 ? 'text-slate-800' : 'text-slate-300'
+                                  className={`border-r border-[#EFE7DC] px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                                    v > 0 ? 'text-[#231611]' : 'text-[#C8B9AA]'
                                   }`}
                                 >
                                   {v > 0 ? formatCurrencyBRL(v) : '—'}
                                 </td>
                               );
                             })}
-                            <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-950 tabular-nums whitespace-nowrap">
+                            <td className="bg-[#FAF2E8] px-3 py-2 text-right font-mono font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
                               {formatCurrencyBRL(tot)}
                             </td>
-                            <td className="px-2 py-2.5 text-slate-400">
+                            <td className="px-2 py-2 text-center text-[#857065]">
                               {isExp ? (
-                                <ChevronUp className="h-4 w-4" />
+                                <ChevronUp className="mx-auto h-4 w-4 text-[#D94826]" />
                               ) : (
-                                <ChevronDown className="h-4 w-4" />
+                                <ChevronDown className="mx-auto h-4 w-4" />
                               )}
                             </td>
                           </tr>
                           {isExp && (
-                            <tr className="bg-slate-50/80">
+                            <tr className="bg-[#F9F2E8]">
                               <td colSpan={ORDERED_CATEGORIES.length + 4} className="p-4">
-                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                <p className="mb-2.5 text-xs font-bold text-[#2D1B14]">
+                                  Memória de cálculo · {r.selo} ({r.proprietario})
+                                </p>
+                                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                                   {r.audit.categorias.map((c) => (
                                     <div
                                       key={c.category}
-                                      className="rounded-xl border border-slate-200 bg-white p-3"
+                                      className="rounded-xl border border-[#E8DFD3] bg-white p-3"
                                     >
                                       <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-bold text-slate-900">
+                                        <span className="text-xs font-bold text-[#2D1B14]">
                                           {c.label}
                                         </span>
-                                        <span className="font-mono text-xs font-bold text-blue-950 tabular-nums">
+                                        <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums">
                                           {formatCurrencyBRL(c.totalValor)}
                                         </span>
                                       </div>
-                                      <p className="mt-1 text-[11px] text-slate-500">
+                                      <p className="mt-1 text-[11px] text-[#857065]">
                                         {c.count} item(ns)
                                         {c.confiancaMedia
-                                          ? ` · confiança local ${c.confiancaMedia}%`
+                                          ? ` · confiança ${c.confiancaMedia}%`
                                           : ''}
                                       </p>
                                       {c.justificativaTop && (
-                                        <p className="mt-1 text-[11px] text-emerald-800">
+                                        <p className="mt-1 text-[11px] text-[#2B7A4B]">
                                           {c.justificativaTop}
                                         </p>
                                       )}
@@ -413,6 +375,28 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                       );
                     })}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono text-xs font-bold text-[#2D1B14]">
+                      <td className="sticky left-0 z-10 bg-[#F5ECE2] px-3.5 py-3 border-r border-[#E8DFD3]">
+                        TOTAL GERAL
+                      </td>
+                      <td className="px-3 py-3 font-sans border-r border-[#E8DFD3]">
+                        {filteredRows.length} selo(s)
+                      </td>
+                      {ORDERED_CATEGORIES.map((k) => (
+                        <td
+                          key={k}
+                          className="px-2.5 py-3 text-right tabular-nums whitespace-nowrap border-r border-[#E8DFD3]"
+                        >
+                          {formatCurrencyBRL(columnTotals.totals.get(k) || 0)}
+                        </td>
+                      ))}
+                      <td className="bg-[#EADCCB] px-3 py-3 text-right tabular-nums whitespace-nowrap text-[#2D1B14]">
+                        {formatCurrencyBRL(columnTotals.grand)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>

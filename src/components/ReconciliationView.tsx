@@ -113,7 +113,7 @@ const InlinePaidInput: React.FC<{
       }}
       placeholder="0,00"
       aria-label="Valor pago em reais"
-      className="w-24 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono text-[11px] font-semibold text-emerald-900 tabular-nums focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-300"
+      className="w-24 rounded border border-[#D8CBB9] bg-white px-2 py-1 text-right font-mono text-[11px] font-semibold text-emerald-900 tabular-nums focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-300"
     />
   );
 };
@@ -360,87 +360,103 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
 
   const statusLabel = (r: ReconciliationRow) => {
     if (r.status === 'bateu') {
-      return { text: 'Bateu', cls: 'bg-emerald-600 text-white' };
+      return { text: 'Bateu', cls: 'text-[#2B7A4B]' };
     }
     if (r.status === 'divergencia') {
-      return { text: 'Divergência', cls: 'bg-amber-300 text-slate-950' };
+      return { text: 'Divergência', cls: 'text-[#C97A16]' };
     }
     if (r.status === 'so_pdf') {
-      return { text: 'Só PDF', cls: 'bg-slate-200 text-slate-800' };
+      return { text: 'Só PDF', cls: 'text-[#5E4B42]' };
     }
-    return { text: 'Só Excel', cls: 'bg-blue-100 text-blue-900' };
+    return { text: 'Só Excel', cls: 'text-[#D94826]' };
   };
 
   const riskBadge = (risk: ReconciliationRow['riscoEstouro']) => {
     if (risk === 'estourado') {
-      return { text: 'Estourado', cls: 'bg-red-100 text-red-900 border-red-200' };
+      return { text: 'Estourado', cls: 'text-[#B91C1C]' };
     }
     if (risk === 'alto') {
-      return { text: 'Alto risco', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+      return { text: 'Alto', cls: 'text-[#C97A16]' };
     }
     if (risk === 'medio') {
-      return { text: 'Atenção', cls: 'bg-yellow-50 text-yellow-900 border-yellow-200' };
+      return { text: 'Atenção', cls: 'text-[#A06210]' };
     }
-    return { text: 'Seguro', cls: 'bg-emerald-50 text-emerald-900 border-emerald-200' };
+    return { text: 'OK', cls: 'text-[#2B7A4B]' };
+  };
+
+  const handleOverrideUnitTeto = (r: ReconciliationRow, nextTeto: number) => {
+    if (!r.morarBemUnit || !Number.isFinite(nextTeto) || nextTeto <= 0) return;
+    const fixed = Number(nextTeto.toFixed(2));
+    const nextUnits = db.morarBemUnits.map((u) =>
+      u.id === r.morarBemUnit!.id
+        ? {
+            ...u,
+            limiteOrcamento: fixed,
+            saldoInicial: Number(Math.max(0, fixed - u.valorOriginal).toFixed(2)),
+            updatedAt: new Date().toISOString(),
+          }
+        : u
+    );
+    if (onUpdateUnits) {
+      onUpdateUnits(nextUnits);
+    }
+    onToast(
+      `Teto individual da UH ${r.selo} ajustado para ${formatCurrencyBRL(fixed)}.`,
+      'ok'
+    );
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
-            Auditoria PDF × Excel por CPF · Erros Qtd × Unitário · Valor Pago · Teto R$ 16.200,00
+          <p className="text-xs font-medium text-[#857065]">
+            Selos empilhados como no Excel · clique em qualquer linha para abrir memória de cálculo e refinamento
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
-            Análise Serviços OS e Adequação Financeira
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
+            Auditoria OS & Adequação Financeira
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenBiblioteca}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0f1c3f] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-900 whitespace-nowrap shadow-xs"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[#D94826] px-4 text-xs font-bold text-white hover:bg-[#BE3C1E] whitespace-nowrap"
           >
             <FolderUp className="h-4 w-4" />
-            <span>Enviar PDF / Excel na Biblioteca</span>
+            <span>Enviar PDF / Excel</span>
           </button>
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-4 text-xs font-bold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
-            <span>Exportar Auditoria XLSX</span>
+            <span>Exportar XLSX</span>
           </button>
         </div>
       </div>
 
-      {/* Teto Financeiro por Selo / UH — Layout Executivo */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0f1c3f] text-white shadow-xs">
+      {/* 1º Passo: Parâmetro Global */}
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-[#D94826]">
               <SlidersHorizontal className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                <h2 className="text-sm font-bold text-slate-950">
-                  Teto Financeiro por Selo / UH
-                </h2>
-                <span className="text-slate-300 hidden sm:inline">·</span>
-                <span className="font-mono text-sm font-bold text-blue-900 tabular-nums">
-                  {formatCurrencyBRL(db.tetoPrograma || 16200)}
-                </span>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                Referência para adequação financeira, omissão de cerâmica no WC, erros elétricos e risco de estouro.
+              <h2 className="text-sm font-bold text-[#2D1B14]">
+                Parâmetro Global · Teto Financeiro por Selo ({formatCurrencyBRL(db.tetoPrograma || 16200)})
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5E4B42]">
+                Defina a regra geral aqui. Se precisar refinar um selo específico, clique na linha dele abaixo.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center shrink-0">
-            <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs focus-within:border-blue-700 focus-within:ring-2 focus-within:ring-blue-100">
-              <span className="flex items-center border-r border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-500 select-none">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-[#D8CBB9] bg-white focus-within:border-[#D94826]">
+              <span className="flex items-center border-r border-[#E8DFD3] bg-[#FCF9F4] px-3 text-xs font-bold text-[#857065] select-none">
                 R$
               </span>
               <input
@@ -450,135 +466,107 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                 value={tetoInput}
                 onChange={(e) => setTetoInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleApplyTeto(false);
+                  if (e.key === 'Enter') handleApplyTeto(true);
                 }}
-                className="min-h-[42px] w-full sm:w-32 bg-white px-3 font-mono text-sm font-bold text-slate-950 tabular-nums focus:outline-none"
+                className="min-h-[38px] w-28 bg-white px-3 font-mono text-sm font-bold text-[#2D1B14] tabular-nums focus:outline-none"
                 placeholder="16.200,00"
                 aria-label="Valor do teto financeiro em reais"
               />
-              <button
-                type="button"
-                onClick={() => handleApplyTeto(false)}
-                className="min-h-[42px] bg-[#0f1c3f] px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-900 whitespace-nowrap"
-              >
-                Aplicar
-              </button>
             </div>
-
-            {Math.abs((db.tetoPrograma || 16200) - 16200) > 0.01 ? (
-              <button
-                type="button"
-                onClick={() => handleApplyTeto(true, 16200)}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 whitespace-nowrap"
-              >
-                Usar R$ 16.200,00
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleApplyTeto(true, 16200)}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap"
-                title="Reaplicar R$ 16.200,00 em todas as UHs carregadas"
-              >
-                <Check className="h-3.5 w-3.5" />
-                Padrão R$ 16.200,00
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => handleApplyTeto(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-4 text-xs font-bold text-white transition-colors hover:bg-[#3F261C] whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Aplicar em todos</span>
+            </button>
           </div>
         </div>
       </section>
 
-      {/* KPIs Financeiros e de Auditoria */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 bg-white p-5 shadow-xs">
+      {/* 4 KPIs Limpos */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-600">
-              Total Pago (Executados)
-            </p>
-            <Wallet className="h-4 w-4 text-emerald-600" />
+            <p className="text-xs font-medium text-[#857065]">Total Pago</p>
+            <Wallet className="h-4 w-4 text-[#2B7A4B]" />
           </div>
-          <p className="mt-2.5 font-mono text-xl font-bold text-emerald-800 tabular-nums">
+          <p className="mt-2 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
             {formatCurrencyBRL(summary.somaValorPago)}
           </p>
-          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
             Saldo: {formatCurrencyBRL(summary.somaSaldoAPagar)} · {summary.pagosCount} pago(s)
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-rose-500 bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-600">
-              Auditoria PDF × Excel
-            </p>
-            <FileWarning className="h-4 w-4 text-rose-500" />
+            <p className="text-xs font-medium text-[#857065]">Divergências</p>
+            <FileWarning className="h-4 w-4 text-[#C97A16]" />
           </div>
-          <p className="mt-2.5 font-mono text-lg font-bold text-slate-950 tabular-nums whitespace-nowrap">
+          <p className="mt-2 font-mono text-lg font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
             {summary.divergenciaCount} div. · {summary.comErroCalculoCount} erro(s)
           </p>
-          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
-            PDF {formatCurrencyBRL(summary.somaPdfOriginal)} · XLS{' '}
-            {formatCurrencyBRL(summary.somaExcelOrcado)}
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
+            PDF {formatCurrencyBRL(summary.somaPdfOriginal)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-amber-500 bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-600">
-              Elétrica & Cerâmica WC
-            </p>
-            <Zap className="h-4 w-4 text-amber-500" />
+            <p className="text-xs font-medium text-[#857065]">Elétrica & WC</p>
+            <Zap className="h-4 w-4 text-[#C97A16]" />
           </div>
-          <p className="mt-2.5 font-mono text-lg font-bold text-amber-800 tabular-nums whitespace-nowrap">
+          <p className="mt-2 font-mono text-lg font-bold text-[#C97A16] tabular-nums whitespace-nowrap">
             {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC
           </p>
-          <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
             WC +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios +
             {formatCurrencyBRL(summary.somaAjusteFios)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-[#0f1c3f] bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-600">
-              Projeção ({formatCurrencyBRL(db.tetoPrograma)})
-            </p>
-            <TrendingUp className="h-4 w-4 text-[#0f1c3f]" />
+            <p className="text-xs font-medium text-[#857065]">Projeção Pós-Análise</p>
+            <TrendingUp className="h-4 w-4 text-[#D94826]" />
           </div>
           <p
-            className={`mt-2.5 font-mono text-xl font-bold tabular-nums ${
-              summary.saldoGlobalTeto < 0 ? 'text-red-700' : 'text-blue-950'
+            className={`mt-2 font-mono text-xl font-bold tabular-nums ${
+              summary.saldoGlobalTeto < 0 ? 'text-[#B91C1C]' : 'text-[#2D1B14]'
             }`}
           >
             {formatCurrencyBRL(summary.somaEstimadoPosAnalise)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500">
+          <p className="mt-1 text-[11px] text-[#5E4B42]">
             {summary.acimaTetoCount > 0 ? (
-              <span className="font-semibold text-red-700">
+              <span className="font-bold text-[#B91C1C]">
                 {summary.acimaTetoCount} estourado(s)
               </span>
             ) : (
               'Dentro do teto'
             )}{' '}
-            · {summary.altoRiscoCount} em alto risco
+            · {summary.altoRiscoCount} alto risco
           </p>
         </div>
       </div>
 
-      {/* Filtros e Buscador por CPF */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Busca e Filtros Enxutos */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full sm:max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#857065]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por CPF (ex: 36821756449), selo, UH ou nome..."
-              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-slate-50/50 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
+              placeholder="Buscar CPF, selo, UH ou beneficiário..."
+              className="min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] pl-9 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
             />
           </div>
-          <p className="text-[11px] text-slate-500">
-            Edite a coluna <strong>Valor Pago</strong> diretamente na tabela para atualizar o saldo.
+          <p className="text-[11px] text-[#857065]">
+            Edite <strong className="text-[#2D1B14]">Pago</strong> direto na célula · clique na linha para ver a memória.
           </p>
         </div>
 
@@ -586,16 +574,13 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           {(
             [
               ['todos', `Todos (${rows.length})`],
-              ['erro_eletrica', `Erro Elétrica (${summary.comErroEletricaCount})`],
-              ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
-              ['omissao_wc', `Omissão Cerâm. WC (${summary.omissaoCeramicaWcCount})`],
-              ['divergencia', `Divergência (${summary.divergenciaCount})`],
-              ['pagos', `Já Pagos (${summary.pagosCount})`],
               ['acima_teto', `Acima Teto (${summary.acimaTetoCount})`],
-              ['com_ceramica', `Com Cerâm. WC (${summary.comCeramicaWcCount})`],
-              ['sem_ceramica', `Sem Cerâm. WC (${summary.semCeramicaWcCount})`],
+              ['erro_eletrica', `Elétrica (${summary.comErroEletricaCount})`],
+              ['omissao_wc', `Omissão WC (${summary.omissaoCeramicaWcCount})`],
+              ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
+              ['divergencia', `Divergência (${summary.divergenciaCount})`],
+              ['pagos', `Pagos (${summary.pagosCount})`],
               ['bateu', `Bateu (${summary.bateuCount})`],
-              ['so_pdf', `Só PDF (${summary.soPdfCount})`],
               ['so_excel', `Só Excel (${summary.soExcelCount})`],
             ] as Array<[FilterMode, string]>
           ).map(([key, label]) => (
@@ -603,10 +588,10 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 filter === key
-                  ? 'bg-[#0f1c3f] text-white shadow-xs'
-                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  ? 'bg-[#2D1B14] text-white'
+                  : 'border border-[#E8DFD3] bg-[#FCF9F4] text-[#5E4B42] hover:bg-[#F3E9DC]'
               }`}
             >
               {label}
@@ -615,146 +600,152 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
       </div>
 
-      {/* Tabela Principal */}
+      {/* Tabela Excel-like: Selos empilhados */}
       {rows.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center shadow-xs">
-          <p className="text-base font-semibold text-slate-900">
+        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-10 text-center">
+          <p className="text-base font-bold text-[#2D1B14]">
             Nenhum dado para auditar ainda
           </p>
-          <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-            Envie seus laudos PDF e planilhas Excel na aba <strong>Biblioteca</strong> para auditar serviços, erros de cálculo, elétrica, cerâmica do WC e risco de estouro.
+          <p className="mx-auto mt-1.5 max-w-lg text-sm text-[#5E4B42]">
+            Envie seus laudos PDF e planilhas Excel na aba <strong>Biblioteca</strong> para auditar os selos.
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+        <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1120px] border-collapse text-xs">
+            <table className="w-full min-w-[1080px] border-collapse text-xs">
               <thead>
-                <tr className="bg-[#0f1c3f] text-left font-semibold text-white">
-                  <th className="px-3.5 py-3.5">Selo / CPF</th>
-                  <th className="px-3 py-3.5">Beneficiário</th>
-                  <th className="px-3 py-3.5 whitespace-nowrap">Cerâmica WC</th>
-                  <th className="px-3 py-3 text-right">PDF</th>
-                  <th className="px-3 py-3 text-right">Excel</th>
-                  <th className="px-3 py-3 text-right">Dif. PDF×XLS</th>
-                  <th className="px-3 py-3 text-right">Total Pós-Anál.</th>
-                  <th className="px-3 py-3 text-right whitespace-nowrap">Valor Pago</th>
-                  <th className="px-3 py-3 text-right">Saldo Pagar</th>
-                  <th className="px-3 py-3 text-center">Risco Teto</th>
-                  <th className="px-3 py-3 text-center">Status</th>
-                  <th className="px-2 py-3 w-8" />
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="sticky left-0 z-10 bg-[#2D1B14] border-r border-white/10 px-3.5 py-3">
+                    Selo / CPF
+                  </th>
+                  <th className="border-r border-white/10 px-3 py-3">Beneficiário</th>
+                  <th className="border-r border-white/10 px-3 py-3 whitespace-nowrap">Cerâm. WC</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right">PDF</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right">Excel</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right">Dif.</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right bg-[#3F261C]">
+                    Pós-Análise
+                  </th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap">
+                    Pago
+                  </th>
+                  <th className="border-r border-white/10 px-3 py-3 text-right">Saldo</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Teto</th>
+                  <th className="border-r border-white/10 px-3 py-3 text-center">Status</th>
+                  <th className="px-2 py-3 w-10 text-center">Mem.</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRows.map((r) => {
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {filteredRows.map((r, idx) => {
                   const badge = statusLabel(r);
                   const risk = riskBadge(r.riscoEstouro);
                   const isOpen = expandedId === r.id;
                   const temCer =
                     r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida;
+                  const rowBg = r.acimaDoTeto
+                    ? 'bg-[#FDF2F2]/70'
+                    : idx % 2 === 1
+                      ? 'bg-[#FCF9F4]'
+                      : 'bg-white';
                   return (
                     <React.Fragment key={r.id}>
                       <tr
                         onClick={() => setExpandedId(isOpen ? null : r.id)}
-                        className={`cursor-pointer transition-colors hover:bg-slate-50 ${
-                          r.acimaDoTeto ? 'bg-red-50/40' : ''
-                        }`}
+                        className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
                       >
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="font-mono font-bold text-slate-900">
+                        <td
+                          className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 whitespace-nowrap ${rowBg}`}
+                        >
+                          <div className="font-mono font-bold text-[#2D1B14]">
                             {r.selo} · UH {r.uh}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-500">
+                          <div className="font-mono text-[10px] text-[#857065]">
                             {r.cpf}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-800 max-w-[190px]">
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-[#231611] max-w-[185px]">
                           <div className="truncate font-medium">{r.proprietario}</div>
                           {r.audit.temAlgumErroCalculo && (
-                            <span className="mt-0.5 inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
+                            <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#B91C1C]">
                               <Calculator className="h-3 w-3" />
                               Erro cálculo
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 whitespace-nowrap font-semibold">
                           <span
-                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                            className={
                               temCer
-                                ? 'border-emerald-200 bg-emerald-100 text-emerald-900'
+                                ? 'text-[#2B7A4B]'
                                 : r.audit.omissaoCeramicaWc
-                                  ? 'border-amber-300 bg-amber-100 text-amber-950'
-                                  : 'border-red-200 bg-red-100 text-red-900'
-                            }`}
+                                  ? 'text-[#C97A16]'
+                                  : 'text-[#857065]'
+                            }
                           >
                             {temCer
                               ? `Sim${r.audit.ceramicaWcConfiancaPct > 0 ? ` (${r.audit.ceramicaWcConfiancaPct}%)` : ''}`
                               : r.audit.omissaoCeramicaWc
-                                ? 'Omitida!'
+                                ? 'Omitida'
                                 : 'Não'}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
                           {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
                           {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
                         </td>
                         <td
-                          className={`px-3 py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                          className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
                             !r.hasPdf || !r.hasExcel
-                              ? 'text-slate-400'
+                              ? 'text-[#C8B9AA]'
                               : Math.abs(r.diferencaPdfExcel) <= 0.5
-                                ? 'text-emerald-700'
-                                : 'text-amber-700'
+                                ? 'text-[#2B7A4B]'
+                                : 'text-[#C97A16]'
                           }`}
                         >
                           {r.hasPdf && r.hasExcel
                             ? formatCurrencyBRL(r.diferencaPdfExcel)
                             : '—'}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-950 whitespace-nowrap">
+                        <td className="border-r border-[#EFE7DC] bg-[#FAF2E8] px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
                           {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
                         </td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <td
+                          className="border-r border-[#EFE7DC] px-3 py-2 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <InlinePaidInput
                             value={r.valorPago}
                             onCommit={(nextVal) => handleValorPagoChange(r, nextVal)}
                           />
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums text-[#5E4B42] whitespace-nowrap">
                           {formatCurrencyBRL(r.saldoAPagar)}
                         </td>
-                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                          <span
-                            className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${risk.cls}`}
-                          >
-                            {risk.text}
-                          </span>
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-center font-bold whitespace-nowrap">
+                          <span className={risk.cls}>{risk.text}</span>
                         </td>
-                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                          <span
-                            className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
-                          >
-                            {badge.text}
-                          </span>
+                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-center font-bold whitespace-nowrap">
+                          <span className={badge.cls}>{badge.text}</span>
                         </td>
-                        <td className="px-2 py-2.5 text-slate-400">
+                        <td className="px-2 py-2 text-center text-[#857065]">
                           {isOpen ? (
-                            <ChevronUp className="h-4 w-4" />
+                            <ChevronUp className="mx-auto h-4 w-4 text-[#D94826]" />
                           ) : (
-                            <ChevronDown className="h-4 w-4" />
+                            <ChevronDown className="mx-auto h-4 w-4" />
                           )}
                         </td>
                       </tr>
 
                       {isOpen && (
-                        <tr className="bg-slate-50/90">
+                        <tr className="bg-[#F9F2E8]">
                           <td colSpan={12} className="px-4 py-4">
                             <div className="grid gap-4 lg:grid-cols-3">
                               {/* Card 1: Dossiê CPF & Financeiro */}
-                              <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-1.5">
-                                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              <div className="rounded-lg border border-[#E8DFD3] bg-white p-3.5 space-y-1.5">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#857065]">
                                   Dossiê CPF & Situação Financeira ({r.matchMethod})
                                 </p>
                                 <p className="text-xs text-slate-700">
@@ -785,11 +776,11 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                 </p>
                                 <p className="text-xs text-slate-700">
                                   Acrésc. WC:{' '}
-                                  <strong className="font-mono text-blue-900">
+                                  <strong className="font-mono text-[#D94826]">
                                     +{formatCurrencyBRL(r.acrescimoWcEstimado)}
                                   </strong>{' '}
                                   · Fios:{' '}
-                                  <strong className="font-mono text-blue-900">
+                                  <strong className="font-mono text-[#D94826]">
                                     +{formatCurrencyBRL(r.ajusteFiosLiquido)}
                                   </strong>
                                 </p>
@@ -813,8 +804,8 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                               </div>
 
                               {/* Card 2: Auditoria de Cálculos e Divergências Item-a-Item */}
-                              <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2">
-                                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              <div className="rounded-lg border border-[#E8DFD3] bg-white p-3.5 space-y-2">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#857065]">
                                   Auditoria de Cálculos (Qtd × Unit) & Itens
                                 </p>
                                 {r.audit.calculoPdf?.temErro ||
@@ -857,7 +848,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
 
                                 {r.audit.divergenciasItens.length > 0 ? (
                                   <div className="max-h-28 overflow-auto space-y-1 text-[11px]">
-                                    <p className="font-semibold text-slate-600">
+                                    <p className="font-semibold text-[#5E4B42]">
                                       Maiores divergências PDF × Excel ({r.audit.divergenciasItens.length}):
                                     </p>
                                     {r.audit.divergenciasItens.slice(0, 6).map((d, i) => (
@@ -866,7 +857,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                         className="flex items-center justify-between gap-2 border-b border-slate-100 pb-0.5"
                                       >
                                         <span className="truncate text-slate-700">
-                                          <span className="font-mono text-[10px] text-slate-500">
+                                          <span className="font-mono text-[10px] text-[#857065]">
                                             {d.codigoSinapi}
                                           </span>{' '}
                                           {d.descricao}
@@ -882,15 +873,15 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                     ))}
                                   </div>
                                 ) : (
-                                  <p className="text-[11px] text-slate-500">
+                                  <p className="text-[11px] text-[#857065]">
                                     Importe a pasta de planilhas Excel OS individuais para comparar item a item com o PDF.
                                   </p>
                                 )}
                               </div>
 
                               {/* Card 3: Serviços Principais & Inferência de Cerâmica */}
-                              <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2">
-                                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              <div className="rounded-lg border border-[#E8DFD3] bg-white p-3.5 space-y-2">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#857065]">
                                   Serviços Principais & Local da Cerâmica
                                 </p>
                                 {r.audit.categorias.length > 0 ? (
@@ -917,7 +908,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                     })}
                                   </div>
                                 ) : (
-                                  <p className="text-xs text-slate-500">
+                                  <p className="text-xs text-[#857065]">
                                     Sem itens discriminados para classificar.
                                   </p>
                                 )}
@@ -940,7 +931,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
 
                             {/* Auditoria da Parte Elétrica */}
                             {(r.audit.eletrica.totalItens > 0 || r.audit.eletrica.temProblema) && (
-                              <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3.5">
+                              <div className="mt-3 rounded-lg border border-[#E8DFD3] bg-white p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
                                     <Zap className="h-4 w-4 text-amber-500" />
@@ -948,7 +939,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                                       Auditoria da Parte Elétrica
                                     </p>
                                   </div>
-                                  <p className="font-mono text-[11px] text-slate-600 tabular-nums">
+                                  <p className="font-mono text-[11px] text-[#5E4B42] tabular-nums">
                                     1,5mm²: <strong>{r.audit.eletrica.metrosCabo15} m</strong> · 2,5mm²:{' '}
                                     <strong>{r.audit.eletrica.metrosCabo25} m</strong> · 4,0/6,0mm²:{' '}
                                     <strong>{r.audit.eletrica.metrosCabo40Plus} m</strong> · Total:{' '}
@@ -979,35 +970,48 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                               </div>
                             )}
 
-                            <div className="mt-3 flex flex-wrap gap-2">
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E8DFD3] bg-white px-3.5 py-2.5">
                               {r.morarBemUnit && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenMorarBem(r.morarBemUnit!)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                                  >
-                                    <FileUp className="h-3.5 w-3.5" />
-                                    <span>Abrir Laudo / Croqui</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenFios(r.morarBemUnit!)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100"
-                                  >
-                                    <Ruler className="h-3.5 w-3.5" />
-                                    <span>Ajustar Fiações</span>
-                                  </button>
-                                </>
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="font-semibold text-[#2D1B14]">
+                                    Refinar teto só deste selo:
+                                  </span>
+                                  <InlinePaidInput
+                                    value={r.morarBemUnit.limiteOrcamento || db.tetoPrograma || 16200}
+                                    onCommit={(nextVal) => handleOverrideUnitTeto(r, nextVal)}
+                                  />
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                onClick={onOpenWc}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                              >
-                                <Bath className="h-3.5 w-3.5" />
-                                <span>Ir para Pesquisa WC</span>
-                              </button>
+                              <div className="flex flex-wrap gap-2">
+                                {r.morarBemUnit && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenMorarBem(r.morarBemUnit!)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E0D3C3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D1B14] hover:bg-[#F7F1E8]"
+                                    >
+                                      <FileUp className="h-3.5 w-3.5" />
+                                      <span>Abrir Laudo / Croqui</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenFios(r.morarBemUnit!)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2C3B5] bg-[#FDF0EC] px-3 py-1.5 text-xs font-semibold text-[#9C2F16] hover:bg-[#FBE2DA]"
+                                    >
+                                      <Ruler className="h-3.5 w-3.5" />
+                                      <span>Ajustar Fiações</span>
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={onOpenWc}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E0D3C3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D1B14] hover:bg-[#F7F1E8]"
+                                >
+                                  <Bath className="h-3.5 w-3.5" />
+                                  <span>Pesquisa WC</span>
+                                </button>
+                              </div>
                             </div>
                           </td>
                         </tr>

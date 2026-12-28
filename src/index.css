@@ -1,19 +1,22 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Nunito", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-brand-navy: #1e3a8a;
-  --color-brand-royal: #2563eb;
-  --color-brand-slate: #0f172a;
+  --color-espresso: #2D1B14;
+  --color-paprika: #D94826;
+  --color-basil: #2B7A4B;
+  --color-honey: #C97A16;
+  --color-cream: #FCF9F4;
+  --color-parchment: #E8DFD3;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f3f6fb;
-    color: #0f172a;
+    background-color: #FCF9F4;
+    color: #231611;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -22,8 +25,9 @@
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid #2563eb;
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #D94826;
     outline-offset: 2px;
   }
 
@@ -57,9 +61,9 @@
   -ms-user-select: none;
   -webkit-appearance: none;
   background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  color: #0f172a;
+  border: 1px solid #D6C9B8;
+  border-radius: 10px;
+  color: #231611;
   cursor: pointer;
   font-family: var(--font-sans);
   font-size: 14px;
@@ -77,8 +81,8 @@
 }
 
 .gsi-material-button:hover:not(:disabled) {
-  background-color: #f8fafc;
-  border-color: #94a3b8;
+  background-color: #F7F1E8;
+  border-color: #BFAEA0;
 }
 
 .gsi-material-button:active:not(:disabled) {

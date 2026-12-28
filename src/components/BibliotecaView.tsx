@@ -868,15 +868,15 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">
-            Central única de entrada · PDFs de OS · Planilhas Excel individuais · Planilha consolidada Selos
+          <p className="text-xs font-medium text-[#857065]">
+            Envie pastas ou arquivos aqui — o sistema vincula pelo CPF e bloqueia duplicados
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
             Biblioteca de Arquivos & Laudos
           </h1>
         </div>
 
-        <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-xs self-start lg:self-auto">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E8DFD3] bg-white p-1 self-start lg:self-auto">
           {(
             [
               ['uploads', 'Uploads & Arquivos', Upload],
@@ -890,8 +890,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               onClick={() => setTab(id)}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
                 tab === id
-                  ? 'bg-[#0f1c3f] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                  ? 'bg-[#2D1B14] text-white'
+                  : 'text-[#5E4B42] hover:bg-[#F7F1E8] hover:text-[#2D1B14]'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -994,22 +994,22 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           />
 
           {/* Proteção anti-duplicados / versões (1), (2) */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2.5 text-xs text-slate-700">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+          <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5 text-xs text-[#5E4B42]">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#2B7A4B]" />
               <span>
-                <strong>Trava anti-duplicidade ativa:</strong> bloqueia automaticamente arquivos repetidos e cópias como{' '}
-                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">(1)</code>,{' '}
-                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">(2)</code>,{' '}
-                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">- cópia</code>.
+                <strong className="text-[#2D1B14]">Trava anti-duplicidade ativa:</strong> bloqueia repetidos e cópias como{' '}
+                <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">(1)</code>,{' '}
+                <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">(2)</code>,{' '}
+                <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">- cópia</code>.
               </span>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap select-none">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#2D1B14] whitespace-nowrap select-none">
               <input
                 type="checkbox"
                 checked={blockDuplicates}
                 onChange={(e) => setBlockDuplicates(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-900 focus:ring-blue-700"
+                className="h-4 w-4 rounded border-[#D0C0AE] accent-[#D94826]"
               />
               Ignorar duplicados e versões
             </label>
@@ -1017,23 +1017,23 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
           {/* Barra de Progressão em Tempo Real / Resumo */}
           {progress && (
-            <section className="overflow-hidden rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+            <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2.5">
                     {progress.active && (
-                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[#0f1c3f] border-t-transparent" />
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[#D94826] border-t-transparent" />
                     )}
-                    <h2 className="text-sm font-bold text-slate-950">
+                    <h2 className="text-sm font-bold text-[#2D1B14]">
                       {progress.active
                         ? `${progress.label}...`
                         : `Concluído: ${progress.label}`}
                     </h2>
-                    <span className="font-mono text-xs font-bold text-blue-900 tabular-nums">
+                    <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums">
                       {pct}%
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-xs text-slate-600">
+                  <p className="mt-1 truncate text-xs text-[#5E4B42]">
                     {progress.active
                       ? `Lendo (${Math.min(progress.done + 1, progress.total)}/${progress.total}): ${progress.currentFile}`
                       : `Finalizado às ${progress.finishedAt || ''}`}
@@ -1044,7 +1044,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setProgress(null)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="rounded-lg p-1.5 text-[#857065] hover:bg-[#F5ECE2] hover:text-[#2D1B14]"
                     aria-label="Fechar resumo"
                   >
                     <X className="h-4 w-4" />
@@ -1052,27 +1052,27 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 )}
               </div>
 
-              <div className="mt-3.5 h-3 w-full overflow-hidden rounded-full bg-slate-100">
+              <div className="mt-3.5 h-3 w-full overflow-hidden rounded-full bg-[#F2E9DD]">
                 <div
                   className={`h-full rounded-full transition-all duration-200 ${
-                    progress.active ? 'bg-[#0f1c3f]' : progress.errors > 0 && progress.imported === 0 ? 'bg-rose-600' : 'bg-emerald-600'
+                    progress.active ? 'bg-[#D94826]' : progress.errors > 0 && progress.imported === 0 ? 'bg-[#B91C1C]' : 'bg-[#2B7A4B]'
                   }`}
                   style={{ width: `${Math.max(progress.active ? 3 : 0, pct)}%` }}
                 />
               </div>
 
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs tabular-nums">
-                <span className="text-slate-700">
-                  Processados: <strong>{progress.done}/{progress.total}</strong>
+                <span className="text-[#5E4B42]">
+                  Processados: <strong className="text-[#2D1B14]">{progress.done}/{progress.total}</strong>
                 </span>
-                <span className="text-emerald-700">
+                <span className="text-[#2B7A4B]">
                   Importados: <strong>{progress.imported}</strong>
                 </span>
-                <span className="text-amber-700">
+                <span className="text-[#C97A16]">
                   Duplicados/versões ignorados: <strong>{progress.duplicates}</strong>
                 </span>
                 {progress.errors > 0 && (
-                  <span className="text-rose-700">
+                  <span className="text-[#B91C1C]">
                     Erros: <strong>{progress.errors}</strong>
                   </span>
                 )}
@@ -1141,16 +1141,16 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
           {/* 3 Cartões de Upload (TODOS com opção Arquivos + Pasta) */}
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-[#0f1c3f] bg-white p-5 shadow-xs">
+            <div className="flex flex-col justify-between rounded-2xl border border-[#E8DFD3] bg-white p-5">
               <div>
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-900">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDF0EC] text-[#D94826]">
                   <FileUp className="h-5 w-5" />
                 </div>
-                <h2 className="mt-4 text-sm font-bold text-slate-950">
+                <h2 className="mt-4 text-sm font-bold text-[#2D1B14]">
                   1. Laudos OS em PDF
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Extrai CPF, selo, todos os serviços discriminados, croqui com dimensões e preços unitários SINAPI do selo.
+                <p className="mt-1 text-xs leading-relaxed text-[#5E4B42]">
+                  Extrai CPF, selo, serviços discriminados, croqui com dimensões e preços SINAPI.
                 </p>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2">
@@ -1158,7 +1158,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => pdfFilesRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0f1c3f] px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-900 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#D94826] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#BE3C1E] disabled:opacity-50"
                 >
                   <FileUp className="h-3.5 w-3.5 shrink-0" />
                   <span>Arquivos</span>
@@ -1167,7 +1167,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => pdfFolderRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-900 transition-colors hover:bg-blue-100 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#F2C3B5] bg-[#FDF0EC] px-3 text-xs font-semibold text-[#9C2F16] transition-colors hover:bg-[#FBE2DA] disabled:opacity-50"
                 >
                   <FolderUp className="h-3.5 w-3.5 shrink-0" />
                   <span>Pasta PDF</span>
@@ -1175,16 +1175,16 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 bg-white p-5 shadow-xs">
+            <div className="flex flex-col justify-between rounded-2xl border border-[#E8DFD3] bg-white p-5">
               <div>
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EDF7F0] text-[#2B7A4B]">
                   <FolderUp className="h-5 w-5" />
                 </div>
-                <h2 className="mt-4 text-sm font-bold text-slate-950">
+                <h2 className="mt-4 text-sm font-bold text-[#2D1B14]">
                   2. Planilhas OS em Excel
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Lê planilhas individuais de OS (mesmo sem PDF!) para avaliar financeiro, achar erros de cálculo, elétrica e cerâmica do WC.
+                <p className="mt-1 text-xs leading-relaxed text-[#5E4B42]">
+                  Lê planilhas individuais de OS (mesmo sem PDF), acha erros de cálculo e cruza elétrica/WC.
                 </p>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2">
@@ -1192,7 +1192,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => osExcelFilesRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#2B7A4B] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#21613B] disabled:opacity-50"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                   <span>Arquivos</span>
@@ -1201,7 +1201,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => osExcelFolderRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-3 text-xs font-semibold text-[#1F5A37] transition-colors hover:bg-[#DDF0E3] disabled:opacity-50"
                 >
                   <FolderUp className="h-3.5 w-3.5 shrink-0" />
                   <span>Pasta Excel</span>
@@ -1209,16 +1209,16 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 border-t-4 border-t-amber-500 bg-white p-5 shadow-xs">
+            <div className="flex flex-col justify-between rounded-2xl border border-[#E8DFD3] bg-white p-5">
               <div>
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FEF6E6] text-[#C97A16]">
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
-                <h2 className="mt-4 text-sm font-bold text-slate-950">
+                <h2 className="mt-4 text-sm font-bold text-[#2D1B14]">
                   3. Planilha Consolidada Selos
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Importa o resumo financeiro geral (Excel ou CSV) com municípios, núcleos, valores orçados, medidos e pagos.
+                <p className="mt-1 text-xs leading-relaxed text-[#5E4B42]">
+                  Importa o resumo financeiro geral (Excel/CSV) com municípios, orçados, medidos e pagos.
                 </p>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2">
@@ -1226,7 +1226,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => selosExcelFilesRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#C97A16] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#AD660E] disabled:opacity-50"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                   <span>Arquivos</span>
@@ -1235,7 +1235,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={() => selosExcelFolderRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#F6DBA2] bg-[#FEF6E6] px-3 text-xs font-semibold text-[#8A500B] transition-colors hover:bg-[#FCEACA] disabled:opacity-50"
                 >
                   <FolderUp className="h-3.5 w-3.5 shrink-0" />
                   <span>Pasta Selos</span>
@@ -1260,24 +1260,24 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }}
             className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
               isDragging
-                ? 'border-blue-600 bg-blue-50/70'
-                : 'border-slate-300 bg-white/80 hover:border-blue-400'
+                ? 'border-[#D94826] bg-[#FDF0EC]'
+                : 'border-[#D8CBB9] bg-[#FFFDF9] hover:border-[#D94826]/60'
             }`}
           >
-            <Layers className="h-6 w-6 text-blue-900" />
-            <p className="text-sm font-semibold text-slate-900">
+            <Layers className="h-6 w-6 text-[#D94826]" />
+            <p className="text-sm font-bold text-[#2D1B14]">
               {isBusy
                 ? 'Upload em andamento — acompanhe a barra de progresso acima.'
                 : 'Arraste uma pasta completa ou vários arquivos PDF/Excel aqui'}
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#857065]">
               Subpastas são lidas automaticamente, duplicados/versões (1), (2) são bloqueados e tudo é vinculado pelo CPF.
             </p>
             {!isBusy && (
               <button
                 type="button"
                 onClick={() => mixedFolderRef.current?.click()}
-                className="mt-1 text-xs font-semibold text-blue-900 underline-offset-4 hover:underline"
+                className="mt-1 text-xs font-semibold text-[#D94826] underline-offset-4 hover:underline"
               >
                 Ou selecione uma pasta mista no computador
               </button>
@@ -1286,68 +1286,68 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
           {/* KPIs do Acervo */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">Laudos OS (PDF)</p>
-              <p className="mt-1 font-mono text-xl font-bold text-slate-950 tabular-nums">
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-medium text-[#857065]">Laudos OS (PDF)</p>
+              <p className="mt-1 font-mono text-xl font-bold text-[#2D1B14] tabular-nums">
                 {stats.totalPdfs}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
+              <p className="mt-0.5 text-[11px] text-[#857065]">
                 {stats.selosComPreco} selo(s) com banco unitário
               </p>
             </div>
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">OS Excel Carregadas</p>
-              <p className="mt-1 font-mono text-xl font-bold text-emerald-800 tabular-nums">
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-medium text-[#857065]">OS Excel Carregadas</p>
+              <p className="mt-1 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
                 {stats.comOsExcel} / {stats.totalUnits}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
+              <p className="mt-0.5 text-[11px] text-[#857065]">
                 {stats.comErroSoma} com erro de soma detectado
               </p>
             </div>
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">Registros Consolidados</p>
-              <p className="mt-1 font-mono text-xl font-bold text-slate-950 tabular-nums">
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-medium text-[#857065]">Registros Consolidados</p>
+              <p className="mt-1 font-mono text-xl font-bold text-[#2D1B14] tabular-nums">
                 {stats.totalSelos}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
+              <p className="mt-0.5 text-[11px] text-[#857065]">
                 Planilha Valores Selos
               </p>
             </div>
             <button
               type="button"
               onClick={onGoToAudit}
-              className="group flex flex-col justify-between rounded-2xl border border-blue-200 bg-[#0f1c3f] p-4 text-left text-white shadow-xs transition-colors hover:bg-blue-950"
+              className="group flex flex-col justify-between rounded-2xl bg-[#2D1B14] p-4 text-left text-white transition-colors hover:bg-[#3F261C]"
             >
-              <p className="text-xs font-medium text-blue-200">Próximo passo</p>
+              <p className="text-xs font-medium text-[#DECFC3]">Próximo passo</p>
               <div className="mt-2 flex items-center justify-between gap-2">
                 <span className="text-sm font-bold">Ir para Auditoria OS</span>
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                <ArrowRight className="h-4 w-4 text-[#D94826] transition-transform group-hover:translate-x-0.5" />
               </div>
             </button>
           </div>
 
           {/* Acervo indexado por CPF */}
           {db.morarBemUnits.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-              <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-sm font-bold text-slate-950">
+            <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+              <div className="flex flex-col gap-3 border-b border-[#E8DFD3] p-4 sm:flex-row sm:items-center sm:justify-between">
+                <h3 className="text-sm font-bold text-[#2D1B14]">
                   Documentos indexados por CPF ({filteredUnits.length})
                 </h3>
                 <div className="relative w-full sm:max-w-xs">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#857065]" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Buscar CPF, selo ou arquivo..."
-                    className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-700 focus:bg-white focus:outline-none"
+                    className="min-h-[36px] w-full rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] pl-9 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[780px] border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#0f1c3f] text-left font-semibold text-white">
+                    <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
                       <th className="px-3.5 py-3">Selo / CPF</th>
                       <th className="px-3 py-3">Beneficiário</th>
                       <th className="px-3 py-3">PDF</th>
@@ -1438,6 +1438,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
       {tab === 'laudos' && (
         <MorarBemView
+          embedded
           units={db.morarBemUnits}
           sinapiBanco={db.sinapiBanco}
           sinapiPorSelo={db.sinapiPorSelo}
