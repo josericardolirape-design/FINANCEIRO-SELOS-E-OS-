@@ -311,7 +311,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
       onUpdateSelosRecords(nextSelos);
     }
     onToast(
-      `Valor pago de ${row.selo} · UH ${row.uh} atualizado para ${formatCurrencyBRL(nextVal)}.`,
+      `Valor pago de ${formatarSeloUhCodigo(row.selo, row.uh)} atualizado para ${formatCurrencyBRL(nextVal)}.`,
       'ok'
     );
   };
@@ -615,7 +615,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+          <div className="rounded-2xl border border-[#E8DFD3] bg-white">
             <ScrollableTable>
               <table className="w-full min-w-[1080px] border-collapse text-xs">
                 <thead>
@@ -677,7 +677,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                           } ${rowBg}`}
                         >
                           <div className="font-mono font-bold text-[#2D1B14]">
-                            {r.selo} · UH {r.uh}
+                            {formatarSeloUhCodigo(r.selo, r.uh)}
                           </div>
                           <div className="font-mono text-[10px] text-[#857065]">
                             {r.cpf}
@@ -780,7 +780,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                       Memória de cálculo & dossiê do selo
                     </p>
                     <h3 className="text-sm font-extrabold text-[#2D1B14]">
-                      {r.selo} · UH {r.uh} — {r.proprietario}
+                      {formatarSeloUhCodigo(r.selo, r.uh)} — {r.proprietario}
                     </h3>
                   </div>
                   <button

@@ -12,6 +12,7 @@ import {
   exportarRelatorioFiosPdf,
 } from '../lib/wireEngine';
 import { ScrollableTable } from './ScrollableTable';
+import { formatarSeloUhCodigo } from '../lib/morarBemEngine';
 
 interface ReportsViewProps {
   db: AppDatabase;
@@ -219,7 +220,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
       </div>
 
       {/* 1. Resumo Financeiro por Município */}
-      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white">
         <div className="border-b border-[#E8DFD3] px-4 py-3">
           <h2 className="text-sm font-bold text-[#2D1B14]">
             1. Resumo Financeiro por Município ({byMunicipio.length})
@@ -325,7 +326,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
       </section>
 
       {/* 2. Matriz Resumida Selos × Atividades */}
-      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white">
         <div className="border-b border-[#E8DFD3] px-4 py-3">
           <h2 className="text-sm font-bold text-[#2D1B14]">
             2. Selos × Atividades ({compiledRows.length} selos)
@@ -341,7 +342,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
                   <th className="sticky left-0 z-10 bg-[#2D1B14] border-r border-white/10 px-3.5 py-2.5">
-                    Selo / UH
+                    Selo
                   </th>
                   {ORDERED_CATEGORIES.map((k) => (
                     <th
@@ -371,7 +372,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
                       <td
                         className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap ${bg}`}
                       >
-                        {r.selo} · UH {r.uh}
+                        {formatarSeloUhCodigo(r.selo, r.uh)}
                       </td>
                       {ORDERED_CATEGORIES.map((k) => {
                         const v = catMap.get(k) || 0;

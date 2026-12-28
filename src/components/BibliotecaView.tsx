@@ -1366,8 +1366,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                       return (
                         <tr key={u.id} className="hover:bg-blue-50/40">
                           <td className="px-3.5 py-2.5">
-                            <p className="font-mono font-bold text-slate-900">
-                              {u.cabecalho.selo || '—'} · UH {u.cabecalho.unidadeHabitacional || '—'}
+                            <p className="font-mono font-bold text-[#2D1B14]">
+                              {formatarSeloUhCodigo(
+                                u.cabecalho.selo,
+                                u.cabecalho.unidadeHabitacional,
+                                u.nomeArquivoPdf
+                              )}
                             </p>
                             <p className="font-mono text-[10px] text-slate-500">
                               {u.cabecalho.cpf || 'CPF não lido'}

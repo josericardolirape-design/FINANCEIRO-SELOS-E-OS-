@@ -85,12 +85,12 @@ export function formatarSeloUhCodigo(
   const seloLimpo = String(seloRaw || '')
     .trim()
     .toUpperCase()
-    .replace(/^(?:QUADRA|QD|SELO)\s*/i, '')
+    .replace(/^(?:QUADRA|QD|SELO|RH)\s*/i, '')
     .trim();
 
-  // Caso já venha no formato "QA - UH 01", "QD A - UH 1" ou "QA_U01"
+  // Caso já venha no formato "QA - UH 01", "QD A - RH 1", "A · UH 6" ou "QA_U01"
   const comboMatch = seloLimpo.match(
-    /^Q?([A-Z0-9]+?)\s*(?:[-_/]|\s+UH\s+)\s*U?0*(\d+)$/i
+    /^Q?([A-Z0-9]+?)\s*(?:[-_/·]|\s+(?:UH|RH)\s+)\s*(?:UH|RH|U)?\s*0*(\d+)$/i
   );
   if (comboMatch && !uhRaw) {
     const letra = comboMatch[1].replace(/^Q(?=[A-Z])/i, '') || comboMatch[1];
@@ -107,10 +107,13 @@ export function formatarSeloUhCodigo(
 
   const letraSelo =
     seloLimpo
+      .replace(/\b(?:UH|RH)\b/gi, '')
       .replace(/[^A-Z0-9]/g, '')
       .replace(/^Q(?=[A-Z0-9])/i, '') || seloLimpo;
 
-  const uhDigits = String(uhRaw || '').replace(/\D/g, '');
+  const uhDigits = String(uhRaw || '')
+    .replace(/\b(?:UH|RH)\b/gi, '')
+    .replace(/\D/g, '');
   if (letraSelo && uhDigits) {
     const numPad = String(Number.parseInt(uhDigits, 10)).padStart(2, '0');
     return `${letraSelo}${numPad}`;
@@ -119,7 +122,7 @@ export function formatarSeloUhCodigo(
   const uhTexto = String(uhRaw || '')
     .trim()
     .toUpperCase()
-    .replace(/^U(?:H)?/i, '');
+    .replace(/^(?:U(?:H)?|R(?:H)?)\s*/i, '');
   if (letraSelo && uhTexto && uhTexto !== '—' && uhTexto !== '-') {
     return `${letraSelo}${uhTexto}`;
   }

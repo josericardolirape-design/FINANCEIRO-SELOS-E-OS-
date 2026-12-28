@@ -527,16 +527,16 @@ export default function App() {
     <div className="min-h-screen bg-[#FCF9F4] text-[#231611]">
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-64 shrink-0 flex-col bg-[#2D1B14] text-[#EFE6DD] shadow-lg lg:flex">
-          <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
+        <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-[#E8DFD3] bg-[#FBF6EE] text-[#2D1B14] lg:flex">
+          <div className="flex h-16 items-center gap-3 border-b border-[#E8DFD3] px-5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D94826] text-white font-display text-sm font-extrabold shadow-sm">
               OS
             </div>
             <div className="min-w-0">
-              <p className="truncate font-display text-sm font-extrabold leading-tight tracking-tight text-white">
+              <p className="truncate font-display text-sm font-extrabold leading-tight tracking-tight text-[#2D1B14]">
                 Análise Serviços OS
               </p>
-              <p className="truncate text-[11px] text-[#DECFC3]">
+              <p className="truncate text-[11px] text-[#857065]">
                 Decisão rápida · Teto R$ 16.200
               </p>
             </div>
@@ -553,12 +553,12 @@ export default function App() {
                   className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition-all whitespace-nowrap ${
                     active
                       ? 'bg-[#D94826] text-white shadow-sm'
-                      : 'text-[#E7D9CD] hover:bg-white/10 hover:text-white'
+                      : 'text-[#5E4B42] hover:bg-[#F2E9DD] hover:text-[#2D1B14]'
                   }`}
                 >
                   <item.icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-white' : 'text-[#C8B2A2]'
+                      active ? 'text-white' : 'text-[#8E7667]'
                     }`}
                   />
                   <span>{item.label}</span>
@@ -567,12 +567,12 @@ export default function App() {
             })}
           </nav>
 
-          <div className="border-t border-white/10 p-4 space-y-3">
-            <PWAInstallButton dark />
+          <div className="border-t border-[#E8DFD3] p-4 space-y-3">
+            <PWAInstallButton />
             {user && (
-              <div className="flex items-center gap-2 rounded-xl bg-white/8 px-3 py-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#4ADE80]" />
-                <p className="truncate text-[11px] text-[#EFE6DD]">
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8DFD3] bg-white px-3 py-2">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#2B7A4B]" />
+                <p className="truncate text-[11px] font-medium text-[#5E4B42]">
                   {user.email || user.displayName}
                 </p>
               </div>

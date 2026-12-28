@@ -21,6 +21,7 @@ import type {
 import { formatCurrencyBRL } from '../lib/db';
 import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
 import { OS_SERVICE_META } from '../lib/osAuditEngine';
+import { formatarSeloUhCodigo } from '../lib/morarBemEngine';
 import { WireCalculatorView } from './WireCalculatorView';
 import { WcSurveyView } from './WcSurveyView';
 import { ScrollableTable } from './ScrollableTable';
@@ -288,13 +289,13 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+              <div className="rounded-2xl border border-[#E8DFD3] bg-white">
                 <ScrollableTable>
                   <table className="w-full min-w-[1160px] border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
                         <th className="sticky left-0 z-10 bg-[#2D1B14] px-3 py-3 border-r border-white/10">
-                          Selo / UH
+                          Selo
                         </th>
                         <th className="px-3 py-3 border-r border-white/10">Beneficiário</th>
                         {ORDERED_CATEGORIES.map((k) => (
@@ -338,7 +339,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                               } ${rowBg}`}
                             >
                               <p className="font-mono font-bold text-[#2D1B14]">
-                                {r.selo} · UH {r.uh}
+                                {formatarSeloUhCodigo(r.selo, r.uh)}
                               </p>
                               <p className="font-mono text-[10px] text-[#857065]">
                                 {r.cpf}
@@ -427,7 +428,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                         Memória de cálculo · clique em uma categoria para ver os itens
                       </p>
                       <h3 className="text-sm font-extrabold text-[#2D1B14]">
-                        {selectedRow.selo} · UH {selectedRow.uh} — {selectedRow.proprietario}
+                        {formatarSeloUhCodigo(selectedRow.selo, selectedRow.uh)} — {selectedRow.proprietario}
                       </h3>
                     </div>
                     <button

@@ -685,7 +685,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
       </div>
 
       {/* Tabela */}
-      <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+      <div className="rounded-xl border border-[#E8DFD3] bg-white">
         <ScrollableTable>
           <table className="w-full min-w-[1040px] border-collapse text-sm">
           <thead>

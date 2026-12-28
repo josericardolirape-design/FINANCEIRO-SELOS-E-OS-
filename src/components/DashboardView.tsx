@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { formatCurrencyBRL } from '../lib/db';
 import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
+import { formatarSeloUhCodigo } from '../lib/morarBemEngine';
 import { ScrollableTable } from './ScrollableTable';
 
 interface DashboardViewProps {
@@ -234,7 +235,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Tabela Direta estilo Excel (Selos empilhados um abaixo do outro) */}
-      <section className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white">
         <div className="flex flex-col gap-2 border-b border-[#E8DFD3] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-sm font-bold text-[#2D1B14]">
@@ -280,7 +281,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <table className="w-full min-w-[820px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
-                  <th className="px-3.5 py-2.5">Selo / UH</th>
+                  <th className="px-3.5 py-2.5">Selo</th>
                   <th className="px-3 py-2.5">Beneficiário</th>
                   <th className="px-3 py-2.5 text-right">PDF</th>
                   <th className="px-3 py-2.5 text-right">Excel</th>
@@ -304,7 +305,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       }`}
                     >
                       <td className="px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap">
-                        {r.selo} · UH {r.uh}
+                        {formatarSeloUhCodigo(r.selo, r.uh)}
                       </td>
                       <td className="px-3 py-2 font-medium text-[#231611] max-w-[200px] truncate">
                         {r.proprietario}

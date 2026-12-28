@@ -101,7 +101,7 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
   return (
     <div className={`w-full min-w-0 ${className}`}>
       {hasOverflow && (
-        <div className="flex items-center gap-2 border-b border-[#E8DFD3] bg-[#FAF4EC] px-3 py-2">
+        <div className="sticky top-14 sm:top-16 z-20 flex items-center gap-2 rounded-t-2xl border-b border-[#E8DFD3] bg-[#FAF4EC]/95 px-3 py-2 shadow-sm backdrop-blur-sm">
           <div className="hidden items-center gap-1.5 text-[11px] font-semibold text-[#6F5A4D] sm:flex shrink-0">
             <MoveHorizontal className="h-3.5 w-3.5 text-[#D94826]" />
             <span>Role para os lados:</span>

@@ -675,7 +675,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </table>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+        <div className="rounded-xl border border-[#E8DFD3] bg-white">
           <ScrollableTable>
             <table className="w-full min-w-[1680px] border-collapse text-xs">
             <thead>
