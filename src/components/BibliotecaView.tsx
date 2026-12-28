@@ -517,7 +517,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             fail += 1;
             if (errorMessages.length < 30) {
               errorMessages.push(
-                `${f.name}: tabela de serviços/valores não identificada.`
+                `${f.name}: nenhuma tabela de serviços/valores encontrada neste arquivo (verifique se contém colunas de Descrição e Quantidade/Total).`
               );
             }
             continue;

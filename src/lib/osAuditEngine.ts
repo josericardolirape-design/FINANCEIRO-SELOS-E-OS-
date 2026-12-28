@@ -524,6 +524,26 @@ function parseNum(val: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function findColByPriority(
+  headers: string[],
+  matchGroups: Array<(c: string) => boolean>,
+  excludeIdx: number[] = []
+): number {
+  for (const matcher of matchGroups) {
+    const idx = headers.findIndex(
+      (c, i) => !excludeIdx.includes(i) && c.length > 0 && matcher(c)
+    );
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function isPureCodeOrNumber(s: string): boolean {
+  const t = s.trim();
+  if (!t) return true;
+  return /^[\d.,\-/\\:\s]+$/.test(t);
+}
+
 /**
  * Lê uma planilha Excel (.xlsx/.xls/.csv) de OS individual completa:
  * extrai TODOS os itens (código, descrição, unidade, qtd, unitário, total),
@@ -537,142 +557,296 @@ export async function importarOsExcelIndividual(file: File): Promise<{
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array', cellDates: false });
 
-  const orderedSheets = [...wb.SheetNames].sort((a, b) => {
-    const score = (n: string) => {
-      const u = n.toUpperCase();
-      if (u.includes('LAUDO_ORIGINAL') || u.includes('ORCAMENTO')) return 0;
-      if (u.includes('COMPLEMENTO')) return 1;
-      if (u.includes('RESUMO')) return 2;
-      if (u.includes('BANCO') || u.includes('MEMORIA') || u.includes('CROQUI')) return 9;
-      return 3;
-    };
-    return score(a) - score(b);
-  });
+  const sheetScore = (n: string) => {
+    const u = norm(n);
+    if (u.includes('LAUDO_ORIGINAL') || u.includes('LAUDO') || u.includes('ORCAMENTO')) return 0;
+    if (u.includes('PLANILHA') || u.includes('SERVICO') || u.includes('OS')) return 1;
+    if (u.includes('COMPLEMENTO')) return 2;
+    if (u.includes('RESUMO')) return 3;
+    if (u.includes('BANCO_PRECO') || u.includes('BANCO_SERVICO') || u.includes('CROQUI')) return 9;
+    if (u.includes('MEMORIA')) return 8;
+    return 4;
+  };
+
+  const orderedSheets = [...wb.SheetNames].sort((a, b) => sheetScore(a) - sheetScore(b));
+  const primarySheets = orderedSheets.filter((n) => sheetScore(n) < 8);
+  const fallbackSheets = orderedSheets.filter((n) => sheetScore(n) >= 8);
 
   const parsedFn = parseNomeArquivoLaudo(file.name);
   let headerCpf = parsedFn.cpfLimpo || '';
   let totalReportado = 0;
   const itens: ServiceItem[] = [];
 
-  for (const sheetName of orderedSheets) {
-    const upName = sheetName.toUpperCase();
-    if (
-      upName.includes('BANCO_PRECO') ||
-      upName.includes('BANCO_SERVICO') ||
-      upName.includes('MEMORIA') ||
-      upName.includes('CROQUI')
-    ) {
-      continue;
-    }
+  const extractFromSheets = (sheetList: string[]) => {
+    for (const sheetName of sheetList) {
+      const ws = wb.Sheets[sheetName];
+      if (!ws) continue;
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+      if (rows.length === 0) continue;
 
-    const ws = wb.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-    if (rows.length === 0) continue;
-
-    // CPF nas primeiras linhas
-    if (!headerCpf) {
-      for (let r = 0; r < Math.min(20, rows.length); r++) {
-        const lineText = (rows[r] || []).map((c) => String(c || '')).join(' ');
-        const cpfM = lineText.match(/\b(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b/);
-        if (cpfM) {
-          const d = cpfM[1].replace(/\D/g, '');
-          if (d.length === 11) {
-            headerCpf = d;
-            break;
+      // CPF nas primeiras linhas
+      if (!headerCpf) {
+        for (let r = 0; r < Math.min(30, rows.length); r++) {
+          const lineText = (rows[r] || []).map((c) => String(c || '')).join(' ');
+          const cpfM = lineText.match(/\b(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b/);
+          if (cpfM) {
+            const d = cpfM[1].replace(/\D/g, '');
+            if (d.length === 11) {
+              headerCpf = d;
+              break;
+            }
           }
         }
       }
-    }
 
-    let colCod = -1;
-    let colCat = -1;
-    let colDesc = -1;
-    let colUnd = -1;
-    let colQtd = -1;
-    let colUnit = -1;
-    let colTot = -1;
-    let startRow = -1;
+      const maxHeaderScan = Math.min(120, rows.length);
+      let colCod = -1;
+      let colCat = -1;
+      let colDesc = -1;
+      let colUnd = -1;
+      let colQtd = -1;
+      let colUnit = -1;
+      let colTot = -1;
+      let startRow = -1;
 
-    for (let r = 0; r < Math.min(35, rows.length); r++) {
-      const normRow = (rows[r] || []).map((c) => norm(String(c || '')).toLowerCase());
-      const fCod = normRow.findIndex(
-        (c) => c.includes('sinapi') || c.includes('codigo') || c === 'cod' || c === 'cod.'
-      );
-      const fDesc = normRow.findIndex(
-        (c) =>
-          c.includes('descri') ||
-          c.includes('discrimin') ||
-          c.includes('servico') ||
-          c.includes('item')
-      );
-      const fQtd = normRow.findIndex((c) => c.includes('qtd') || c.includes('quant'));
-      if ((fCod >= 0 || fDesc >= 0) && fQtd >= 0) {
-        colCod = fCod;
-        colDesc = fDesc;
-        colQtd = fQtd;
-        colCat = normRow.findIndex(
-          (c) => c.includes('categ') || c.includes('grupo') || c.includes('ambien')
+      const detectHeaderAt = (headerRow: string[]) => {
+        const descIdx = findColByPriority(headerRow, [
+          (c) => c.includes('descri') || c.includes('discrimin') || c.includes('especific'),
+          (c) =>
+            c.includes('servico') ||
+            c.includes('atividade') ||
+            c.includes('composic') ||
+            c.includes('elemento') ||
+            c.includes('etapa'),
+          (c) => c.includes('objeto') || c.includes('produto') || c.includes('material') || c.includes('nome'),
+        ]);
+
+        const codIdx = findColByPriority(
+          headerRow,
+          [
+            (c) => c.includes('sinapi'),
+            (c) => c.includes('codigo') || c === 'cod' || c === 'cod.' || c.startsWith('cod '),
+            (c) => c.includes('referencia') || c === 'ref' || c === 'ref.' || c.includes('insumo'),
+          ],
+          descIdx >= 0 ? [descIdx] : []
         );
-        colUnd = normRow.findIndex((c) => c === 'un' || c === 'und' || c.includes('unid'));
-        colUnit = normRow.findIndex(
-          (c) => c.includes('unit') || c.includes('p.unit') || c.includes('preco unit')
+
+        const qtdIdx = findColByPriority(
+          headerRow,
+          [
+            (c) =>
+              (c.includes('qtd') ||
+                c.includes('qtde') ||
+                c.includes('qnt') ||
+                c.includes('quant') ||
+                c === 'qt' ||
+                c === 'qt.') &&
+              !c.includes('%'),
+            (c) => c.includes('medid') && !c.includes('valor') && !c.includes('total') && !c.includes('%'),
+          ],
+          [descIdx, codIdx].filter((i) => i >= 0)
         );
-        colTot = normRow.findIndex(
-          (c) => c.includes('total') || c.includes('v.total') || c.includes('valor tot')
+
+        const undIdx = findColByPriority(
+          headerRow,
+          [(c) => c === 'un' || c === 'un.' || c === 'und' || c === 'und.' || c.includes('unid') || c === 'u.m.'],
+          [descIdx, codIdx, qtdIdx].filter((i) => i >= 0)
         );
-        startRow = r + 1;
-        break;
-      }
-    }
 
-    if (startRow < 0) continue;
+        const unitIdx = findColByPriority(
+          headerRow,
+          [
+            (c) => c.includes('unit') && c.includes('bdi'),
+            (c) => c.includes('unit') || c.includes('p.unit') || c.includes('v.unit') || c.includes('preco u'),
+            (c) => c.includes('unitario') || c.includes('vl. unit') || c.includes('val. unit'),
+          ],
+          [descIdx, codIdx, qtdIdx, undIdx].filter((i) => i >= 0)
+        );
 
-    for (let r = startRow; r < rows.length; r++) {
-      const row = rows[r] || [];
-      if (row.every((c) => String(c || '').trim() === '')) continue;
+        const totIdx = findColByPriority(
+          headerRow,
+          [
+            (c) => c.includes('total') && c.includes('bdi') && !c.includes('sub'),
+            (c) => (c.includes('valor tot') || c.includes('v.total') || c.includes('preco tot') || c.includes('custo tot')) && !c.includes('sub'),
+            (c) => c.includes('total') && !c.includes('sub') && !c.includes('geral'),
+            (c) => c.includes('total') || c.includes('custo') || c === 'valor' || c.includes('valor (r$)') || c.includes('valor r$'),
+          ],
+          [descIdx, codIdx, qtdIdx, undIdx, unitIdx].filter((i) => i >= 0)
+        );
 
-      const cod = colCod >= 0 ? String(row[colCod] || '').trim() : '';
-      const cat = colCat >= 0 ? String(row[colCat] || '').trim() : '';
-      const desc = colDesc >= 0 ? String(row[colDesc] || '').trim() : '';
-      const und = colUnd >= 0 ? String(row[colUnd] || '').trim() : 'UN';
-      const qtd = colQtd >= 0 ? parseNum(row[colQtd]) : 0;
-      const unitP = colUnit >= 0 ? parseNum(row[colUnit]) : 0;
-      const tot = colTot >= 0 ? parseNum(row[colTot]) : 0;
+        const catIdx = findColByPriority(
+          headerRow,
+          [(c) => c.includes('categ') || c.includes('grupo') || c.includes('ambien') || c.includes('fonte') || c.includes('base')],
+          [descIdx, codIdx, qtdIdx, undIdx, unitIdx, totIdx].filter((i) => i >= 0)
+        );
 
-      const rowJoined = norm(row.map((c) => String(c || '')).join(' '));
-      if (/^(SUBTOTAL|TOTAL\s+GERAL|VALOR\s+TOTAL|TOTAL\s+DO\s+LAUDO|TOTAL\s+DA\s+OS|TOTAL\s+ORCAD)/.test(norm(desc)) ||
-          /\b(TOTAL\s+GERAL|VALOR\s+TOTAL\s+DA\s+OS|TOTAL\s+DO\s+LAUDO)\b/.test(rowJoined)) {
-        const cand = tot > 0 ? tot : Math.max(...row.map((c) => parseNum(c)).filter((n) => n > 100 && n < 500000));
-        if (Number.isFinite(cand) && cand > totalReportado) {
-          totalReportado = cand;
+        const ok =
+          descIdx >= 0 && (qtdIdx >= 0 || totIdx >= 0 || unitIdx >= 0);
+        if (!ok && codIdx >= 0 && qtdIdx >= 0) {
+          // Fallback extremo: se só achou código + qtd, tenta pegar a maior coluna textual à direita do código
+          const fallbackDesc = findColByPriority(
+            headerRow,
+            [(c) => c === 'item' || c.length >= 3],
+            [codIdx, qtdIdx, undIdx, unitIdx, totIdx].filter((i) => i >= 0)
+          );
+          if (fallbackDesc >= 0) {
+            return {
+              ok: true,
+              codIdx,
+              catIdx,
+              descIdx: fallbackDesc,
+              undIdx,
+              qtdIdx,
+              unitIdx,
+              totIdx,
+            };
+          }
         }
-        continue;
+        return { ok, codIdx, catIdx, descIdx, undIdx, qtdIdx, unitIdx, totIdx };
+      };
+
+      for (let r = 0; r < maxHeaderScan; r++) {
+        const row1 = (rows[r] || []).map((c) => norm(String(c || '')).toLowerCase());
+        const d1 = detectHeaderAt(row1);
+        if (d1.ok && d1.unitIdx >= 0 && d1.totIdx >= 0) {
+          colCod = d1.codIdx;
+          colCat = d1.catIdx;
+          colDesc = d1.descIdx;
+          colUnd = d1.undIdx;
+          colQtd = d1.qtdIdx;
+          colUnit = d1.unitIdx;
+          colTot = d1.totIdx;
+          startRow = r + 1;
+          break;
+        }
+
+        // Tenta cabeçalho duplo (células mescladas em 2 linhas)
+        if (r + 1 < maxHeaderScan) {
+          const row2 = (rows[r + 1] || []).map((c) => norm(String(c || '')).toLowerCase());
+          const width = Math.max(row1.length, row2.length);
+          const merged = Array.from({ length: width }, (_, idx) =>
+            `${row1[idx] || ''} ${row2[idx] || ''}`.trim()
+          );
+          const d2 = detectHeaderAt(merged);
+          if (d2.ok && (d2.unitIdx >= 0 || d2.totIdx >= 0) && (!d1.ok || (d2.unitIdx >= 0 && d2.totIdx >= 0))) {
+            colCod = d2.codIdx;
+            colCat = d2.catIdx;
+            colDesc = d2.descIdx;
+            colUnd = d2.undIdx;
+            colQtd = d2.qtdIdx;
+            colUnit = d2.unitIdx;
+            colTot = d2.totIdx;
+            startRow = r + 2;
+            break;
+          }
+        }
+
+        if (d1.ok) {
+          colCod = d1.codIdx;
+          colCat = d1.catIdx;
+          colDesc = d1.descIdx;
+          colUnd = d1.undIdx;
+          colQtd = d1.qtdIdx;
+          colUnit = d1.unitIdx;
+          colTot = d1.totIdx;
+          startRow = r + 1;
+          break;
+        }
       }
 
-      if (!desc || desc.length < 4) continue;
-      if (qtd <= 0 && tot <= 0 && unitP <= 0) continue;
+      if (startRow < 0) continue;
 
-      const finalTot = tot > 0 ? tot : Number((qtd * unitP).toFixed(2));
-      const finalUnit = unitP > 0 ? unitP : qtd > 0 ? Number((finalTot / qtd).toFixed(2)) : 0;
+      const sheetItens: ServiceItem[] = [];
+      for (let r = startRow; r < rows.length; r++) {
+        const row = rows[r] || [];
+        if (row.every((c) => String(c || '').trim() === '')) continue;
 
-      itens.push({
-        id: uid('xlsi'),
-        codigoSinapi: cod || '-',
-        categoria: cat || sheetName,
-        descricao: desc,
-        unidade: und || 'UN',
-        quantidade: qtd,
-        valorUnitario: finalUnit,
-        valorTotal: finalTot,
-      });
+        const cod = colCod >= 0 ? String(row[colCod] || '').trim() : '';
+        const cat = colCat >= 0 ? String(row[colCat] || '').trim() : '';
+        let desc = colDesc >= 0 ? String(row[colDesc] || '').trim() : '';
+        const und = colUnd >= 0 ? String(row[colUnd] || '').trim() : 'UN';
+        const qtd = colQtd >= 0 ? parseNum(row[colQtd]) : 0;
+        const unitP = colUnit >= 0 ? parseNum(row[colUnit]) : 0;
+        const tot = colTot >= 0 ? parseNum(row[colTot]) : 0;
+
+        // Se a célula de descrição estiver vazia ou for só numeração (ex: "1.1"), procura o texto real na linha
+        if (!desc || isPureCodeOrNumber(desc)) {
+          const textCandidate = row
+            .map((cell, ci) => ({
+              ci,
+              txt: String(cell || '').trim(),
+            }))
+            .filter(
+              (x) =>
+                x.ci !== colCod &&
+                x.ci !== colUnd &&
+                x.ci !== colQtd &&
+                x.ci !== colUnit &&
+                x.ci !== colTot &&
+                x.txt.length >= 6 &&
+                !isPureCodeOrNumber(x.txt)
+            )
+            .sort((a, b) => b.txt.length - a.txt.length)[0];
+          if (textCandidate) {
+            desc = textCandidate.txt;
+          }
+        }
+
+        const rowJoined = norm(row.map((c) => String(c || '')).join(' '));
+        if (
+          /^(SUBTOTAL|TOTAL\s+GERAL|VALOR\s+TOTAL|TOTAL\s+DO\s+LAUDO|TOTAL\s+DA\s+OS|TOTAL\s+ORCAD|TOTAL\s+COM\s+BDI|TOTAL\s+SEM\s+BDI)/.test(
+            norm(desc)
+          ) ||
+          /\b(TOTAL\s+GERAL|VALOR\s+TOTAL\s+DA\s+OS|TOTAL\s+DO\s+LAUDO|TOTAL\s+DO\s+ORCAMENTO)\b/.test(
+            rowJoined
+          )
+        ) {
+          const numericCandidates = row
+            .map((c) => parseNum(c))
+            .filter((n) => Number.isFinite(n) && n > 100 && n < 500000);
+          const cand = tot > 0 ? tot : numericCandidates.length > 0 ? Math.max(...numericCandidates) : 0;
+          if (Number.isFinite(cand) && cand > totalReportado) {
+            totalReportado = cand;
+          }
+          continue;
+        }
+
+        if (!desc || desc.length < 4 || isPureCodeOrNumber(desc)) continue;
+        // Ignora repetição de cabeçalho no meio da planilha
+        if (/^(DESCRICAO|DISCRIMINACAO|SERVICO|ESPECIFICACAO)$/.test(norm(desc))) continue;
+        if (qtd <= 0 && tot <= 0 && unitP <= 0) continue;
+
+        const finalTot = tot > 0 ? tot : Number((qtd * unitP).toFixed(2));
+        const finalUnit = unitP > 0 ? unitP : qtd > 0 ? Number((finalTot / qtd).toFixed(2)) : 0;
+
+        sheetItens.push({
+          id: uid('xlsi'),
+          codigoSinapi: cod || '-',
+          categoria: cat || sheetName,
+          descricao: desc,
+          unidade: und || 'UN',
+          quantidade: qtd,
+          valorUnitario: finalUnit,
+          valorTotal: finalTot,
+        });
+      }
+
+      if (sheetItens.length > 0) {
+        itens.push(...sheetItens);
+        const upName = norm(sheetName);
+        if (
+          sheetItens.length >= 5 &&
+          (upName.includes('LAUDO_ORIGINAL') || upName.includes('ORCAMENTO') || upName.includes('LAUDO'))
+        ) {
+          break;
+        }
+      }
     }
+  };
 
-    if (
-      itens.length >= 5 &&
-      (upName.includes('LAUDO_ORIGINAL') || upName.includes('ORCAMENTO'))
-    ) {
-      break;
-    }
+  extractFromSheets(primarySheets);
+  if (itens.length === 0 && fallbackSheets.length > 0) {
+    extractFromSheets(fallbackSheets);
   }
 
   const totalCalculado = Number(itens.reduce((a, it) => a + it.valorTotal, 0).toFixed(2));
