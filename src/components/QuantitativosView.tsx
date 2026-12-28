@@ -59,6 +59,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
 
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedMemoryCat, setSelectedMemoryCat] =
+    useState<OsServiceCategory | null>(null);
   const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
   const memoryRef = React.useRef<HTMLDivElement>(null);
 
@@ -110,9 +112,19 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
     [expandedId, filteredRows]
   );
 
-  const handleSelectRow = (id: string) => {
-    const next = expandedId === id ? null : id;
+  const handleSelectRow = (id: string, cat?: OsServiceCategory | null) => {
+    const isSame = expandedId === id;
+    if (cat) {
+      setExpandedId(id);
+      setSelectedMemoryCat(isSame && selectedMemoryCat === cat ? null : cat);
+      window.setTimeout(() => {
+        memoryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+      return;
+    }
+    const next = isSame ? null : id;
     setExpandedId(next);
+    setSelectedMemoryCat(null);
     if (next) {
       window.setTimeout(() => {
         memoryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -337,11 +349,27 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                             </td>
                             {ORDERED_CATEGORIES.map((k) => {
                               const v = catMap.get(k)?.totalValor || 0;
+                              const isCellActive = isExp && selectedMemoryCat === k;
                               return (
                                 <td
                                   key={k}
+                                  onClick={(e) => {
+                                    if (v > 0) {
+                                      e.stopPropagation();
+                                      handleSelectRow(r.id, k);
+                                    }
+                                  }}
+                                  title={
+                                    v > 0
+                                      ? `Clique para ver os itens de ${OS_SERVICE_META[k].label}`
+                                      : undefined
+                                  }
                                   className={`border-r border-[#EFE7DC] px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
-                                    v > 0 ? 'text-[#231611]' : 'text-[#C8B9AA]'
+                                    v > 0
+                                      ? isCellActive
+                                        ? 'bg-[#D94826] font-bold text-white'
+                                        : 'text-[#231611] hover:bg-[#F7DFD2] hover:underline'
+                                      : 'text-[#C8B9AA]'
                                   }`}
                                 >
                                   {v > 0 ? formatCurrencyBRL(v) : '—'}
@@ -391,12 +419,12 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
               {selectedRow && (
                 <div
                   ref={memoryRef}
-                  className="rounded-2xl border border-[#D94826]/30 bg-[#FFFBF5] p-4 sm:p-5 shadow-sm"
+                  className="rounded-2xl border border-[#D94826]/30 bg-[#FFFBF5] p-4 sm:p-5 shadow-sm space-y-4"
                 >
-                  <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-[11px] font-bold uppercase tracking-wide text-[#D94826]">
-                        Memória de cálculo
+                        Memória de cálculo · clique em uma categoria para ver os itens
                       </p>
                       <h3 className="text-sm font-extrabold text-[#2D1B14]">
                         {selectedRow.selo} · UH {selectedRow.uh} — {selectedRow.proprietario}
@@ -404,7 +432,10 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setExpandedId(null)}
+                      onClick={() => {
+                        setExpandedId(null);
+                        setSelectedMemoryCat(null);
+                      }}
                       className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E0D3C3] bg-white px-2.5 text-xs font-semibold text-[#5E4B42] hover:bg-[#F5ECE2] hover:text-[#2D1B14]"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -413,31 +444,117 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                   </div>
 
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    {selectedRow.audit.categorias.map((c) => (
-                      <div
-                        key={c.category}
-                        className="rounded-xl border border-[#E8DFD3] bg-white p-3"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-bold text-[#2D1B14]">
-                            {c.label}
-                          </span>
-                          <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums whitespace-nowrap">
-                            {formatCurrencyBRL(c.totalValor)}
+                    {selectedRow.audit.categorias.map((c) => {
+                      const active = selectedMemoryCat === c.category;
+                      return (
+                        <button
+                          key={c.category}
+                          type="button"
+                          onClick={() =>
+                            setSelectedMemoryCat(active ? null : c.category)
+                          }
+                          className={`rounded-xl border p-3 text-left transition-colors ${
+                            active
+                              ? 'border-[#D94826] bg-[#FDF0EC] shadow-sm'
+                              : 'border-[#E8DFD3] bg-white hover:border-[#D94826]/60 hover:bg-[#FFF9F2]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold text-[#2D1B14]">
+                              {c.label}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums whitespace-nowrap">
+                              {formatCurrencyBRL(c.totalValor)}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-[#857065]">
+                            {c.count} item(ns)
+                            {c.confiancaMedia ? ` · confiança ${c.confiancaMedia}%` : ''}
+                            {' · '}
+                            <span className="font-semibold text-[#D94826]">
+                              {active ? 'ocultar itens' : 'ver itens'}
+                            </span>
+                          </p>
+                          {c.justificativaTop && (
+                            <p className="mt-1 text-[11px] text-[#2B7A4B]">
+                              {c.justificativaTop}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const activeCat = selectedMemoryCat
+                      ? selectedRow.audit.categorias.find(
+                          (c) => c.category === selectedMemoryCat
+                        ) ?? null
+                      : null;
+                    if (!activeCat) return null;
+                    return (
+                      <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DFD3] bg-[#F5ECE2] px-4 py-2.5">
+                          <div>
+                            <p className="text-xs font-bold text-[#2D1B14]">
+                              Itens em {activeCat.label} ({activeCat.itens.length})
+                            </p>
+                            {activeCat.category === 'outros' && (
+                              <p className="text-[11px] text-[#5E4B42]">
+                                Serviços do PDF/Excel que não se encaixaram nas outras 10 colunas (ex.: preliminares, demolição, limpeza, contrapiso, alvenaria, impermeabilização).
+                              </p>
+                            )}
+                          </div>
+                          <span className="font-mono text-xs font-extrabold text-[#2D1B14] tabular-nums">
+                            Soma: {formatCurrencyBRL(activeCat.totalValor)}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] text-[#857065]">
-                          {c.count} item(ns)
-                          {c.confiancaMedia ? ` · confiança ${c.confiancaMedia}%` : ''}
-                        </p>
-                        {c.justificativaTop && (
-                          <p className="mt-1 text-[11px] text-[#2B7A4B]">
-                            {c.justificativaTop}
-                          </p>
-                        )}
+                        <div className="table-scroll">
+                          <table className="w-full min-w-[680px] border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                                <th className="px-3 py-2 whitespace-nowrap">Código</th>
+                                <th className="px-3 py-2">Descrição no PDF / Excel</th>
+                                <th className="px-2.5 py-2 text-center">Unid.</th>
+                                <th className="px-2.5 py-2 text-right">Qtd.</th>
+                                <th className="px-2.5 py-2 text-right">Unitário</th>
+                                <th className="px-3 py-2 text-right">Total</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EFE7DC]">
+                              {activeCat.itens.map((it, i) => (
+                                <tr
+                                  key={`${it.codigoSinapi}-${i}`}
+                                  className={i % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}
+                                >
+                                  <td className="px-3 py-2 font-mono text-[11px] font-semibold text-[#857065] whitespace-nowrap">
+                                    {it.codigoSinapi || '—'}
+                                  </td>
+                                  <td className="px-3 py-2 text-[#231611]">
+                                    {it.descricao}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center font-mono text-[11px] text-[#5E4B42] whitespace-nowrap">
+                                    {it.unidade || '—'}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                                    {it.quantidade.toLocaleString('pt-BR', {
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                                    {formatCurrencyBRL(it.valorUnitario)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
+                                    {formatCurrencyBRL(it.valorTotal)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

@@ -723,6 +723,15 @@ export async function importarOsExcelIndividual(file: File): Promise<{
   };
 }
 
+export interface CategoryLineItem {
+  codigoSinapi: string;
+  descricao: string;
+  unidade: string;
+  quantidade: number;
+  valorUnitario: number;
+  valorTotal: number;
+}
+
 export interface CategorySummary {
   category: OsServiceCategory;
   label: string;
@@ -730,6 +739,7 @@ export interface CategorySummary {
   totalValor: number;
   confiancaMedia?: number;
   justificativaTop?: string;
+  itens: CategoryLineItem[];
 }
 
 export interface ElectricalAuditIssue {
@@ -983,7 +993,14 @@ export function auditarServicosUnidade(
   const sourceItems = allPdfItems.length > 0 ? allPdfItems : unit.osExcelSnapshot?.itens || [];
   const map = new Map<
     OsServiceCategory,
-    { count: number; total: number; confSum: number; confCount: number; just: string }
+    {
+      count: number;
+      total: number;
+      confSum: number;
+      confCount: number;
+      just: string;
+      itens: CategoryLineItem[];
+    }
   >();
 
   let bestWcConf = 0;
@@ -997,9 +1014,18 @@ export function auditarServicosUnidade(
       confSum: 0,
       confCount: 0,
       just: '',
+      itens: [],
     };
     cur.count += 1;
     cur.total += Number(it.valorTotal) || 0;
+    cur.itens.push({
+      codigoSinapi: String(it.codigoSinapi || '').trim(),
+      descricao: String(it.descricao || 'Item sem descrição').trim(),
+      unidade: String(it.unidade || '').trim(),
+      quantidade: Number(it.quantidade) || 0,
+      valorUnitario: Number(it.valorUnitario) || 0,
+      valorTotal: Number(it.valorTotal) || 0,
+    });
     if (res.ceramicInference) {
       cur.confSum += res.ceramicInference.confiancaPct;
       cur.confCount += 1;
@@ -1025,6 +1051,7 @@ export function auditarServicosUnidade(
       totalValor: Number(v.total.toFixed(2)),
       confiancaMedia: v.confCount > 0 ? Math.round(v.confSum / v.confCount) : undefined,
       justificativaTop: v.just || undefined,
+      itens: v.itens.sort((a, b) => b.valorTotal - a.valorTotal),
     }))
     .sort((a, b) => OS_SERVICE_META[a.category].order - OS_SERVICE_META[b.category].order);
 
