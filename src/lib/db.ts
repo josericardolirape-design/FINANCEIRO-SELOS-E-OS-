@@ -46,9 +46,13 @@ export function createEmptyDatabase(): AppDatabase {
   };
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openIDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB indisponível'));
       return;
     }
@@ -59,9 +63,19 @@ function openIDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Erro ao abrir IndexedDB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error || new Error('Erro ao abrir IndexedDB'));
+    };
   });
+  return cachedDbPromise;
 }
 
 function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
@@ -228,13 +242,14 @@ export async function saveDatabase(data: AppDatabase): Promise<void> {
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
+    return;
   } catch {
-    // Fallback to localStorage below
+    // Only fall back to localStorage when IndexedDB is unavailable/fails
   }
   try {
     localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(payload));
   } catch {
-    // Quota exceeded in localStorage; IndexedDB remains primary
+    // Quota exceeded in localStorage
   }
 }
 
@@ -264,20 +279,29 @@ export async function parseDatabaseJsonFile(file: File): Promise<AppDatabase> {
   return mergeWithDefaults(parsed);
 }
 
+const BRL_FORMATTER = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+});
+
+const NUMBER_FORMATTERS = new Map<number, Intl.NumberFormat>();
+
 export function formatCurrencyBRL(value: number): string {
   const num = Number.isFinite(value) ? value : 0;
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  }).format(num);
+  return BRL_FORMATTER.format(num);
 }
 
 export function formatNumberBR(value: number, decimals = 2): string {
   const num = Number.isFinite(value) ? value : 0;
-  return new Intl.NumberFormat('pt-BR', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(num);
+  let fmt = NUMBER_FORMATTERS.get(decimals);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat('pt-BR', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    NUMBER_FORMATTERS.set(decimals, fmt);
+  }
+  return fmt.format(num);
 }
 
 export function uid(prefix = 'id'): string {

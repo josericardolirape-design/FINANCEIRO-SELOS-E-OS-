@@ -15,43 +15,96 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
   const innerMeasureRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
   const syncingRef = useRef<'top' | 'bottom' | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastMetricsRef = useRef<{
+    overflow: boolean;
+    sw: number;
+    canLeft: boolean;
+    canRight: boolean;
+  }>({ overflow: false, sw: 0, canLeft: false, canRight: false });
 
   const [hasOverflow, setHasOverflow] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollButtons = useCallback((el: HTMLDivElement) => {
+    const canLeft = el.scrollLeft > 2;
+    const canRight = el.scrollLeft < el.scrollWidth - el.clientWidth - 2;
+    if (lastMetricsRef.current.canLeft !== canLeft) {
+      lastMetricsRef.current.canLeft = canLeft;
+      setCanScrollLeft(canLeft);
+    }
+    if (lastMetricsRef.current.canRight !== canRight) {
+      lastMetricsRef.current.canRight = canRight;
+      setCanScrollRight(canRight);
+    }
+  }, []);
 
   const updateMetrics = useCallback(() => {
     const el = bottomScrollRef.current;
     if (!el) return;
     const sw = el.scrollWidth;
     const cw = el.clientWidth;
-    const overflow = sw > cw + 2;
-    setHasOverflow(overflow);
-    if (spacerRef.current) {
+    const overflow = sw > cw + 4;
+    const prev = lastMetricsRef.current;
+
+    if (prev.overflow !== overflow) {
+      prev.overflow = overflow;
+      setHasOverflow(overflow);
+    }
+    if (spacerRef.current && prev.sw !== sw) {
+      prev.sw = sw;
       spacerRef.current.style.width = `${sw}px`;
     }
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft < sw - cw - 2);
-  }, []);
+    updateScrollButtons(el);
+  }, [updateScrollButtons]);
+
+  const scheduleUpdateMetrics = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      updateMetrics();
+    });
+  }, [updateMetrics]);
 
   useEffect(() => {
-    updateMetrics();
+    scheduleUpdateMetrics();
     const el = bottomScrollRef.current;
     const inner = innerMeasureRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return () => {
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      };
+    }
 
     const ro = new ResizeObserver(() => {
-      updateMetrics();
+      scheduleUpdateMetrics();
     });
     ro.observe(el);
     if (inner) ro.observe(inner);
-    window.addEventListener('resize', updateMetrics);
+    window.addEventListener('resize', scheduleUpdateMetrics);
 
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', updateMetrics);
+      window.removeEventListener('resize', scheduleUpdateMetrics);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
-  }, [updateMetrics, children]);
+  }, [scheduleUpdateMetrics]);
+
+  // Ensure spacer width stays synced immediately after the top bar becomes visible
+  useEffect(() => {
+    if (hasOverflow && spacerRef.current && bottomScrollRef.current) {
+      const sw = bottomScrollRef.current.scrollWidth;
+      lastMetricsRef.current.sw = sw;
+      spacerRef.current.style.width = `${sw}px`;
+    }
+  }, [hasOverflow]);
 
   const handleTopScroll = () => {
     const top = topScrollRef.current;
@@ -63,8 +116,7 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
     }
     syncingRef.current = 'top';
     bottom.scrollLeft = top.scrollLeft;
-    setCanScrollLeft(bottom.scrollLeft > 2);
-    setCanScrollRight(bottom.scrollLeft < bottom.scrollWidth - bottom.clientWidth - 2);
+    updateScrollButtons(bottom);
     window.requestAnimationFrame(() => {
       if (syncingRef.current === 'top') syncingRef.current = null;
     });
@@ -74,8 +126,7 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
     const top = topScrollRef.current;
     const bottom = bottomScrollRef.current;
     if (!bottom) return;
-    setCanScrollLeft(bottom.scrollLeft > 2);
-    setCanScrollRight(bottom.scrollLeft < bottom.scrollWidth - bottom.clientWidth - 2);
+    updateScrollButtons(bottom);
     if (!top) return;
     if (syncingRef.current === 'top') {
       syncingRef.current = null;
@@ -100,8 +151,11 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
 
   return (
     <div className={`w-full min-w-0 ${className}`}>
-      {hasOverflow && (
-        <div className="sticky top-14 sm:top-16 z-20 flex items-center gap-2 rounded-t-2xl border-b border-[#E8DFD3] bg-[#FAF4EC]/95 px-3 py-2 shadow-sm backdrop-blur-sm">
+      <div
+        className={`sticky top-14 sm:top-16 z-20 items-center gap-2 rounded-t-2xl border-b border-[#E8DFD3] bg-[#FAF4EC]/95 px-3 py-2 shadow-sm backdrop-blur-sm ${
+          hasOverflow ? 'flex' : 'hidden'
+        }`}
+      >
           <div className="hidden items-center gap-1.5 text-[11px] font-semibold text-[#6F5A4D] sm:flex shrink-0">
             <MoveHorizontal className="h-3.5 w-3.5 text-[#D94826]" />
             <span>Role para os lados:</span>
@@ -136,8 +190,6 @@ export const ScrollableTable: React.FC<ScrollableTableProps> = ({
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
-      )}
-
       <div
         ref={bottomScrollRef}
         onScroll={handleBottomScroll}

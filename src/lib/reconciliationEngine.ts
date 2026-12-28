@@ -12,7 +12,6 @@ import {
   classificarStatusWcBinario,
   criarAmbientesPadraoUh,
   obterBancoSinapiPorSelo,
-  resolverSeloPorCpf,
   WC_CHECKLIST_ITEMS,
 } from './sinapiDictionary';
 import {
@@ -310,35 +309,11 @@ function estimarImpactoWc(
   };
 }
 
-function findMatchingWcSurvey(
-  unit: MorarBemUnit | undefined,
-  seloRecord: SelosRecord | undefined,
-  surveys: WcSurveyRecord[]
-): WcSurveyRecord | undefined {
-  if (unit) {
-    if (unit.cabecalho.cpfLimpo) {
-      const byCpf = surveys.find(
-        (w) => String(w.cpf || '').replace(/\D/g, '') === unit.cabecalho.cpfLimpo
-      );
-      if (byCpf) return byCpf;
-    }
-    const byId = surveys.find((w) => w.morarBemId === unit.id);
-    if (byId) return byId;
-    const uKey = `${normSeloKey(unit.cabecalho.selo)}-${normUhKey(unit.cabecalho.unidadeHabitacional)}`;
-    const byKey = surveys.find(
-      (w) =>
-        normText(w.seloUh).replace(/\s/g, '').includes(uKey) ||
-        normText(w.beneficiario) === normText(unit.cabecalho.proprietario)
-    );
-    if (byKey) return byKey;
-  }
-  if (seloRecord) {
-    const sNome = normText(seloRecord.beneficiario);
-    if (sNome) {
-      return surveys.find((w) => normText(w.beneficiario) === sNome);
-    }
-  }
-  return undefined;
+function cleanBeneficiarioName(raw: string | undefined): string {
+  return String(raw || '')
+    .replace(/\.(?:xlsx|xls|xlsm|csv|pdf)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function gerarCruzamentoCompleto(
@@ -354,49 +329,192 @@ export function gerarCruzamentoCompleto(
   const rows: ReconciliationRow[] = [];
   const wf: WireFormulaParams = db.wireFormula;
 
+  // Pré-indexação O(N+M) para evitar varreduras quadráticas com centenas de selos
+  const selosByCpf = new Map<string, SelosRecord[]>();
+  const selosByLink = new Map<string, SelosRecord[]>();
+  const selosByKey = new Map<string, SelosRecord[]>();
+  const selosMeta: Array<{
+    rec: SelosRecord;
+    cpf: string;
+    selo: string;
+    uh: string;
+    nomeNorm: string;
+  }> = [];
+
+  const pushToMap = (
+    map: Map<string, SelosRecord[]>,
+    key: string,
+    rec: SelosRecord
+  ) => {
+    if (!key) return;
+    const arr = map.get(key);
+    if (arr) arr.push(rec);
+    else map.set(key, [rec]);
+  };
+
+  for (const r of db.selosRecords) {
+    const cpf =
+      (r.cpfLimpo && r.cpfLimpo.length === 11 ? r.cpfLimpo : '') ||
+      extractCpfDigits(r.observacoes) ||
+      extractCpfDigits(r.beneficiario);
+    const k = extractSeloUhFromSelos(r);
+    const nomeNorm = normText(cleanBeneficiarioName(r.beneficiario));
+    pushToMap(selosByCpf, cpf, r);
+    if (r.morarBemId) pushToMap(selosByLink, r.morarBemId, r);
+    if (k.selo && k.uh) pushToMap(selosByKey, `${k.selo}|${k.uh}`, r);
+    selosMeta.push({ rec: r, cpf, selo: k.selo, uh: k.uh, nomeNorm });
+  }
+
+  const pickUnmatched = (arr: SelosRecord[] | undefined): SelosRecord | undefined => {
+    if (!arr) return undefined;
+    for (let i = 0; i < arr.length; i++) {
+      if (!matchedSelosIds.has(arr[i].id)) return arr[i];
+    }
+    return undefined;
+  };
+
+  // Pré-indexação de CPF -> Selo
+  const cpfToSeloMap = new Map<string, string>();
+  for (const u of db.morarBemUnits) {
+    const cpf = u.cabecalho.cpfLimpo;
+    if (cpf && cpf.length === 11 && !cpfToSeloMap.has(cpf)) {
+      const s = u.cabecalho.selo || u.cabecalho.quadra || '';
+      if (s) cpfToSeloMap.set(cpf, s);
+    }
+  }
+
+  // Pré-indexação de pesquisas WC
+  const wcByCpf = new Map<string, WcSurveyRecord>();
+  const wcById = new Map<string, WcSurveyRecord>();
+  const wcByNome = new Map<string, WcSurveyRecord>();
+  const wcNormalized: Array<{
+    survey: WcSurveyRecord;
+    seloUhCompact: string;
+    nomeNorm: string;
+  }> = [];
+  for (const w of db.wcSurveys) {
+    const wCpf = String(w.cpf || '').replace(/\D/g, '');
+    if (wCpf && !wcByCpf.has(wCpf)) wcByCpf.set(wCpf, w);
+    if (w.morarBemId && !wcById.has(w.morarBemId)) wcById.set(w.morarBemId, w);
+    const nomeNorm = normText(w.beneficiario);
+    if (nomeNorm && !wcByNome.has(nomeNorm)) wcByNome.set(nomeNorm, w);
+    wcNormalized.push({
+      survey: w,
+      seloUhCompact: normText(w.seloUh).replace(/\s/g, ''),
+      nomeNorm,
+    });
+  }
+
+  const findWcIndexed = (
+    unit: MorarBemUnit | undefined,
+    seloRecord: SelosRecord | undefined
+  ): WcSurveyRecord | undefined => {
+    if (wcNormalized.length === 0) return undefined;
+    if (unit) {
+      if (unit.cabecalho.cpfLimpo) {
+        const byCpf = wcByCpf.get(unit.cabecalho.cpfLimpo);
+        if (byCpf) return byCpf;
+      }
+      const byId = wcById.get(unit.id);
+      if (byId) return byId;
+      const uKey = `${normSeloKey(unit.cabecalho.selo)}-${normUhKey(unit.cabecalho.unidadeHabitacional)}`;
+      const uNome = normText(cleanBeneficiarioName(unit.cabecalho.proprietario));
+      if (uNome) {
+        const byNome = wcByNome.get(uNome);
+        if (byNome) return byNome;
+      }
+      if (uKey && uKey !== '-') {
+        for (let i = 0; i < wcNormalized.length; i++) {
+          if (wcNormalized[i].seloUhCompact.includes(uKey)) {
+            return wcNormalized[i].survey;
+          }
+        }
+      }
+    }
+    if (seloRecord) {
+      const sNome = normText(cleanBeneficiarioName(seloRecord.beneficiario));
+      if (sNome) return wcByNome.get(sNome);
+    }
+    return undefined;
+  };
+
   const findExcelMatch = (
     unit: MorarBemUnit
   ): { rec: SelosRecord; method: string } | null => {
-    const candidates = db.selosRecords.filter((r) => !matchedSelosIds.has(r.id));
+    if (selosMeta.length === 0) return null;
+
+    const cpfUnit =
+      unit.cabecalho.cpfLimpo && unit.cabecalho.cpfLimpo.length === 11
+        ? unit.cabecalho.cpfLimpo
+        : '';
+
+    const isCpfCompatible = (rec: SelosRecord): boolean => {
+      if (!cpfUnit) return true;
+      const rCpf =
+        rec.cpfLimpo && rec.cpfLimpo.length === 11 ? rec.cpfLimpo : '';
+      return !rCpf || rCpf === cpfUnit;
+    };
+
+    const pickCompatible = (
+      arr: SelosRecord[] | undefined
+    ): SelosRecord | undefined => {
+      if (!arr) return undefined;
+      for (let i = 0; i < arr.length; i++) {
+        const cand = arr[i];
+        if (!matchedSelosIds.has(cand.id) && isCpfCompatible(cand)) {
+          return cand;
+        }
+      }
+      return undefined;
+    };
 
     // 1. CPF como chave mestra
-    const cpfUnit = unit.cabecalho.cpfLimpo;
-    if (cpfUnit && cpfUnit.length === 11) {
-      const byCpf = candidates.find(
-        (r) =>
-          (r.cpfLimpo && r.cpfLimpo === cpfUnit) ||
-          extractCpfDigits(r.observacoes) === cpfUnit ||
-          extractCpfDigits(r.beneficiario) === cpfUnit
-      );
+    if (cpfUnit) {
+      const byCpf = pickUnmatched(selosByCpf.get(cpfUnit));
       if (byCpf) return { rec: byCpf, method: 'CPF' };
     }
 
-    // 2. Vínculo explícito
-    const byLink = candidates.find((r) => r.morarBemId === unit.id);
+    // 2. Vínculo explícito (somente se não houver conflito de CPF)
+    const byLink = pickCompatible(selosByLink.get(unit.id));
     if (byLink) return { rec: byLink, method: 'Vínculo direto' };
 
-    // 3. Quadra/Selo + UH
+    // 3. Fallback por Selo/UH apenas quando pelo menos um lado não possui CPF
     const uSelo = normSeloKey(unit.cabecalho.selo || unit.cabecalho.quadra);
     const uUh = normUhKey(unit.cabecalho.unidadeHabitacional);
     if (uSelo && uUh) {
-      const byKey = candidates.find((r) => {
-        const k = extractSeloUhFromSelos(r);
-        return k.selo === uSelo && k.uh === uUh;
-      });
-      if (byKey) return { rec: byKey, method: `Selo ${uSelo} · UH ${uUh}` };
+      const candidates = selosByKey.get(`${uSelo}|${uUh}`);
+      if (candidates) {
+        for (let i = 0; i < candidates.length; i++) {
+          const cand = candidates[i];
+          if (matchedSelosIds.has(cand.id)) continue;
+          const rCpf =
+            cand.cpfLimpo && cand.cpfLimpo.length === 11 ? cand.cpfLimpo : '';
+          if (cpfUnit && rCpf && rCpf !== cpfUnit) continue;
+          if (!cpfUnit || !rCpf) {
+            return { rec: cand, method: `Selo ${uSelo} · UH ${uUh}` };
+          }
+        }
+      }
     }
 
-    // 4. Nome do proprietário / beneficiário
-    const uNome = normText(unit.cabecalho.proprietario);
+    // 4. Nome do proprietário / beneficiário (somente fallback sem conflito de CPF)
+    const uNome = normText(cleanBeneficiarioName(unit.cabecalho.proprietario));
     if (uNome.length >= 6) {
-      const byName = candidates.find((r) => {
-        const rNome = normText(r.beneficiario);
-        return (
-          rNome.length >= 6 &&
-          (rNome === uNome || rNome.includes(uNome) || uNome.includes(rNome))
-        );
-      });
-      if (byName) return { rec: byName, method: 'Nome do proprietário' };
+      for (let i = 0; i < selosMeta.length; i++) {
+        const m = selosMeta[i];
+        if (matchedSelosIds.has(m.rec.id)) continue;
+        if (cpfUnit && m.cpf && m.cpf !== cpfUnit) continue;
+        if (!cpfUnit || !m.cpf) {
+          if (
+            m.nomeNorm.length >= 6 &&
+            (m.nomeNorm === uNome ||
+              m.nomeNorm.includes(uNome) ||
+              uNome.includes(m.nomeNorm))
+          ) {
+            return { rec: m.rec, method: 'Nome do proprietário' };
+          }
+        }
+      }
     }
 
     return null;
@@ -428,10 +546,10 @@ export function gerarCruzamentoCompleto(
       status = 'so_excel';
     }
 
-    const wcSurvey = findMatchingWcSurvey(unit, excelRec, db.wcSurveys);
+    const wcSurvey = findWcIndexed(unit, excelRec);
     const seloUnit =
       unit.cabecalho.selo ||
-      resolverSeloPorCpf(db.morarBemUnits, unit.cabecalho.cpfLimpo) ||
+      (unit.cabecalho.cpfLimpo ? cpfToSeloMap.get(unit.cabecalho.cpfLimpo) : '') ||
       unit.cabecalho.quadra;
     const sinapiDoSelo = obterBancoSinapiPorSelo(
       db.sinapiPorSelo,
@@ -489,13 +607,17 @@ export function gerarCruzamentoCompleto(
         : 'CPF / OS Excel'
       : match?.method || 'Apenas no PDF';
 
+    const proprietarioLimpo =
+      cleanBeneficiarioName(unit.cabecalho.proprietario) ||
+      cleanBeneficiarioName(excelRec?.beneficiario) ||
+      '—';
+
     rows.push({
       id: `rec-pdf-${unit.id}`,
       chave: `${unit.cabecalho.selo}-${unit.cabecalho.unidadeHabitacional}`,
       selo: unit.cabecalho.selo || unit.cabecalho.quadra || '—',
       uh: unit.cabecalho.unidadeHabitacional || '—',
-      proprietario:
-        unit.cabecalho.proprietario || excelRec?.beneficiario || '—',
+      proprietario: proprietarioLimpo,
       cpf: unit.cabecalho.cpf || '—',
       cpfLimpo: unit.cabecalho.cpfLimpo || '',
       municipio: unit.cabecalho.cidade || excelRec?.municipio || '—',
@@ -540,16 +662,14 @@ export function gerarCruzamentoCompleto(
   }
 
   // Passo 2: Linhas do Excel (Selos) sem PDF correspondente
-  for (const r of db.selosRecords) {
+  for (let i = 0; i < selosMeta.length; i++) {
+    const meta = selosMeta[i];
+    const r = meta.rec;
     if (matchedSelosIds.has(r.id)) continue;
-    const k = extractSeloUhFromSelos(r);
-    const wcSurvey = findMatchingWcSurvey(undefined, r, db.wcSurveys);
-    const cpfExcel =
-      r.cpfLimpo ||
-      extractCpfDigits(r.observacoes) ||
-      extractCpfDigits(r.beneficiario);
+    const wcSurvey = findWcIndexed(undefined, r);
+    const cpfExcel = meta.cpf;
     const seloExcel =
-      resolverSeloPorCpf(db.morarBemUnits, cpfExcel) || k.selo || r.quadra;
+      (cpfExcel ? cpfToSeloMap.get(cpfExcel) : '') || meta.selo || r.quadra;
     const sinapiDoSelo = obterBancoSinapiPorSelo(
       db.sinapiPorSelo,
       db.sinapiBanco,
@@ -576,10 +696,10 @@ export function gerarCruzamentoCompleto(
 
     rows.push({
       id: `rec-xls-${r.id}`,
-      chave: r.quadraUh || `${k.selo}-${k.uh}`,
-      selo: k.selo || r.quadra || '—',
-      uh: k.uh || r.uh || '—',
-      proprietario: r.beneficiario || 'Não identificado',
+      chave: r.quadraUh || `${meta.selo}-${meta.uh}`,
+      selo: meta.selo || r.quadra || '—',
+      uh: meta.uh || r.uh || '—',
+      proprietario: cleanBeneficiarioName(r.beneficiario) || 'Não identificado',
       cpf: cpfExcel
         ? `${cpfExcel.slice(0, 3)}.${cpfExcel.slice(3, 6)}.${cpfExcel.slice(6, 9)}-${cpfExcel.slice(9)}`
         : '—',

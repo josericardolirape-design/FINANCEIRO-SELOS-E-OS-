@@ -86,7 +86,11 @@ interface BibliotecaViewProps {
 }
 
 function selosRecordKey(r: SelosRecord): string {
-  const doc = r.cpfLimpo || r.quadraUh || r.beneficiario || '';
+  const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
+  if (cpf.length === 11) {
+    return `cpf:${cpf}`;
+  }
+  const doc = r.quadraUh || r.beneficiario || '';
   return `${doc.toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
 }
 
@@ -104,17 +108,20 @@ function criarUnidadeDeOsExcel(
   const quadra = seloMatch ? seloMatch[1] : seloCodigo || '—';
   const uh = seloMatch ? String(Number.parseInt(seloMatch[2], 10)) : '—';
   const now = new Date().toISOString();
+  const propLimpo = (snapshot.proprietario || '')
+    .replace(/\.(?:xlsx|xls|xlsm|csv|pdf)$/i, '')
+    .trim();
 
   return {
     id: uid('uh-xls'),
     nomeArquivoPdf: '',
     cabecalho: {
-      selo: seloCodigo || snapshot.arquivo.replace(/\.(xlsx|xls|csv)$/i, ''),
+      selo: seloCodigo || snapshot.arquivo.replace(/\.(xlsx|xls|xlsm|csv|pdf)$/i, ''),
       poligonal: '—',
       setor: '—',
       quadra,
       unidadeHabitacional: uh,
-      proprietario: snapshot.proprietario || 'Beneficiário (OS Excel)',
+      proprietario: propLimpo || 'Beneficiário (OS Excel)',
       cpf: snapshot.cpfLimpo ? formatarCpf(snapshot.cpfLimpo) : 'Não informado',
       cpfLimpo: snapshot.cpfLimpo || '',
       rg: '',
@@ -484,31 +491,58 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     });
 
     const nextUnits = baseUnits.map((u) => ({ ...u }));
+    const unitIdxByCpf = new Map<string, number>();
+    const unitIdxByFileNoCpf = new Map<string, number>();
+    for (let i = 0; i < nextUnits.length; i++) {
+      const u = nextUnits[i];
+      const uCpf = u.cabecalho.cpfLimpo;
+      if (uCpf && uCpf.length === 11) {
+        if (!unitIdxByCpf.has(uCpf)) unitIdxByCpf.set(uCpf, i);
+      } else if (u.osExcelSnapshot?.arquivo) {
+        unitIdxByFileNoCpf.set(
+          normalizarNomeBaseArquivo(u.osExcelSnapshot.arquivo),
+          i
+        );
+      }
+    }
+
+    const changedUnitsMap = new Map<string, MorarBemUnit>();
     let nextPorSelo = { ...(seedPorSelo ?? db.sinapiPorSelo ?? {}) };
     const nextBanco = { ...(seedBanco ?? db.sinapiBanco) };
     const errorMessages: string[] = [];
+    const allSkippedNames = [...skippedNames];
+    let totalDupCount = dupCount;
     let matched = 0;
     let createdFromExcel = 0;
     let errosCalc = 0;
     let comCeramica = 0;
     let fail = 0;
-    let changed = false;
     const teto = db.tetoPrograma || 16200;
+
+    let lastUiUpdate = 0;
 
     try {
       for (let i = 0; i < toProcess.length; i++) {
         const f = toProcess[i];
-        setProgress((prev) =>
-          prev
-            ? {
-                ...prev,
-                currentFile: f.name,
-                done: i,
-                imported: matched + createdFromExcel,
-                errors: fail,
-              }
-            : prev
-        );
+        const now = performance.now();
+        if (i === 0 || i === toProcess.length - 1 || now - lastUiUpdate > 120) {
+          lastUiUpdate = now;
+          setProgress((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  currentFile: f.name,
+                  done: i,
+                  imported: matched + createdFromExcel,
+                  duplicates: totalDupCount,
+                  errors: fail,
+                }
+              : prev
+          );
+        }
+        if (i > 0 && i % 8 === 0) {
+          await new Promise<void>((r) => window.setTimeout(r, 0));
+        }
         try {
           const { snapshot, wcAnalysis, sinapiEntries } =
             await importarOsExcelIndividual(f);
@@ -526,37 +560,52 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           if (Math.abs(snapshot.erroSoma) > 0.5) errosCalc += 1;
           if (wcAnalysis.temCeramicaWc) comCeramica += 1;
 
-          const idx = nextUnits.findIndex((u) => {
-            if (
-              snapshot.cpfLimpo &&
-              u.cabecalho.cpfLimpo &&
-              u.cabecalho.cpfLimpo === snapshot.cpfLimpo
-            ) {
-              return true;
-            }
-            if (snapshot.seloUh) {
-              const uSelo = formatarSeloUhCodigo(
-                u.cabecalho.selo || u.cabecalho.quadra,
-                u.cabecalho.unidadeHabitacional,
-                u.nomeArquivoPdf
-              );
-              if (uSelo.toUpperCase() === snapshot.seloUh.toUpperCase()) {
-                return true;
-              }
-            }
-            return false;
-          });
+          // Regra estrita: vincula SOMENTE pelo CPF (11 dígitos).
+          // Nunca vincula apenas pelo Selo/UH para não sobrescrever famílias diferentes!
+          const cpfKey =
+            snapshot.cpfLimpo && snapshot.cpfLimpo.length === 11
+              ? snapshot.cpfLimpo
+              : '';
+          const fileBaseKey = normalizarNomeBaseArquivo(f.name);
+          let idx = cpfKey ? unitIdxByCpf.get(cpfKey) : undefined;
+          if (idx === undefined && !cpfKey && fileBaseKey) {
+            idx = unitIdxByFileNoCpf.get(fileBaseKey);
+          }
 
-          if (idx >= 0) {
-            nextUnits[idx] = {
-              ...nextUnits[idx],
+          if (idx !== undefined && idx >= 0) {
+            const existing = nextUnits[idx];
+            const prevSnap = existing.osExcelSnapshot;
+            const isIdenticalContent =
+              Boolean(prevSnap) &&
+              Math.abs(
+                (prevSnap?.totalCalculado || 0) - (snapshot.totalCalculado || 0)
+              ) < 0.01 &&
+              Math.abs(
+                (prevSnap?.totalReportado || 0) - (snapshot.totalReportado || 0)
+              ) < 0.01 &&
+              (prevSnap?.itens.length || 0) === snapshot.itens.length;
+
+            if (blockDuplicates && isIdenticalContent) {
+              totalDupCount += 1;
+              if (allSkippedNames.length < 250) {
+                allSkippedNames.push(
+                  `${f.name} (CPF ${cpfKey ? formatarCpf(cpfKey) : 'sem CPF'} já salvo com os mesmos valores)`
+                );
+              }
+              continue;
+            }
+
+            const updatedUnit: MorarBemUnit = {
+              ...existing,
               osExcelSnapshot: snapshot,
               wcAnaliseExcel: wcAnalysis,
               updatedAt: new Date().toISOString(),
             };
+            nextUnits[idx] = updatedUnit;
+            changedUnitsMap.set(updatedUnit.id, updatedUnit);
             const seloKey =
-              nextUnits[idx].cabecalho.selo ||
-              nextUnits[idx].cabecalho.quadra ||
+              existing.cabecalho.selo ||
+              existing.cabecalho.quadra ||
               snapshot.seloUh ||
               'GERAL';
             if (sinapiEntries.length > 0) {
@@ -567,12 +616,17 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               );
             }
             matched += 1;
-            changed = true;
           } else {
-            // Cria unidade diretamente a partir da planilha OS Excel para liberar
-            // avaliação financeira, auditoria elétrica/WC e quantitativos mesmo sem PDF!
+            // Cria nova unidade independente para cada CPF distinto (mesmo sem PDF)
             const novaUnit = criarUnidadeDeOsExcel(snapshot, wcAnalysis, teto);
-            nextUnits.unshift(novaUnit);
+            const newIdx = nextUnits.length;
+            nextUnits.push(novaUnit);
+            changedUnitsMap.set(novaUnit.id, novaUnit);
+            if (cpfKey) {
+              unitIdxByCpf.set(cpfKey, newIdx);
+            } else if (fileBaseKey) {
+              unitIdxByFileNoCpf.set(fileBaseKey, newIdx);
+            }
             const seloKey = novaUnit.cabecalho.selo || snapshot.seloUh || 'GERAL';
             if (sinapiEntries.length > 0) {
               nextPorSelo = mesclarPrecosNoBancoPorSelo(
@@ -582,7 +636,6 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
               );
             }
             createdFromExcel += 1;
-            changed = true;
           }
         } catch (err) {
           fail += 1;
@@ -595,10 +648,11 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         }
       }
 
-      if (changed) {
+      const changedUnits = Array.from(changedUnitsMap.values());
+      if (changedUnits.length > 0) {
         onBatchImport({
           selosRecords: [],
-          morarBemUnits: nextUnits,
+          morarBemUnits: changedUnits,
           sinapiBanco: nextBanco,
           sinapiPorSelo: nextPorSelo,
         });
@@ -612,24 +666,25 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         total: toProcess.length,
         done: toProcess.length,
         imported: totalOk,
-        duplicates: dupCount,
+        duplicates: totalDupCount,
         errors: fail,
-        skippedNames,
+        skippedNames: allSkippedNames,
         errorMessages,
         finishedAt: new Date().toLocaleTimeString('pt-BR'),
       });
 
       const parts = [];
-      if (matched > 0) parts.push(`${matched} vinculada(s) a PDF`);
       if (createdFromExcel > 0)
-        parts.push(`${createdFromExcel} criada(s) do Excel`);
+        parts.push(`${createdFromExcel} novo(s) CPF(s)`);
+      if (matched > 0) parts.push(`${matched} atualizado(s) por CPF`);
       if (errosCalc > 0) parts.push(`${errosCalc} erro(s) soma`);
       if (comCeramica > 0) parts.push(`${comCeramica} c/ cerâm. WC`);
-      if (dupCount > 0) parts.push(`${dupCount} duplicado(s) ignorado(s)`);
+      if (totalDupCount > 0)
+        parts.push(`${totalDupCount} duplicado(s) ignorado(s)`);
       if (fail > 0) parts.push(`${fail} erro(s)`);
       onToast(
-        `OS Excel: ${parts.join(' · ') || 'nenhuma planilha válida'}.`,
-        totalOk > 0 ? 'ok' : 'err'
+        `OS Excel: ${parts.join(' · ') || 'nenhuma alteração (tudo já estava salvo)'}.`,
+        totalOk > 0 ? 'ok' : totalDupCount > 0 ? 'info' : 'err'
       );
     } catch (err) {
       console.error('[Biblioteca OS Excel Batch]', err);
@@ -998,7 +1053,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             <div className="flex items-center gap-2.5 text-xs text-[#5E4B42]">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#2B7A4B]" />
               <span>
-                <strong className="text-[#2D1B14]">Trava anti-duplicidade ativa:</strong> bloqueia repetidos e cópias como{' '}
+                <strong className="text-[#2D1B14]">Trava anti-duplicidade ativa (CPF + arquivo):</strong> nunca mistura pessoas diferentes com o mesmo selo e bloqueia repetidos e cópias como{' '}
                 <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">(1)</code>,{' '}
                 <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">(2)</code>,{' '}
                 <code className="rounded bg-[#F5ECE2] px-1 py-0.5 font-mono text-[11px] text-[#2D1B14]">- cópia</code>.

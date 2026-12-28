@@ -1,11 +1,14 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
+  setDoc,
+  updateDoc,
   where,
   writeBatch,
   type WriteBatch,
@@ -27,7 +30,7 @@ import {
 const SELOS_BATCH_SIZE = 500;
 const SINAPI_BANCO_BATCH_SIZE = 200;
 const SINAPI_SELO_MAX_ENTRIES = 500;
-const WRITE_BATCH_OP_LIMIT = 350;
+const WRITE_BATCH_OP_LIMIT = 150;
 const MAX_ID_LENGTH = 128;
 
 export interface RemoteSyncManifest {
@@ -166,46 +169,117 @@ export function getFirestoreSyncSummary(database: AppDatabase): FirestoreSyncSum
   };
 }
 
+interface QueuedOp {
+  kind: 'set' | 'update' | 'delete';
+  ref: ReturnType<typeof doc>;
+  setData?: Record<string, unknown>;
+  updateData?: Record<string, unknown>;
+  onCommitted?: () => void;
+}
+
 class BatchQueue {
-  private batches: Array<{ batch: WriteBatch; ops: number }> = [];
-  private currentOps = 0;
+  private batches: Array<{ batch: WriteBatch; ops: QueuedOp[] }> = [];
+  private currentOps: QueuedOp[] = [];
   private currentBatch = writeBatch(db);
 
   private ensureCapacity() {
-    if (this.currentOps >= WRITE_BATCH_OP_LIMIT) {
+    if (this.currentOps.length >= WRITE_BATCH_OP_LIMIT) {
       this.batches.push({ batch: this.currentBatch, ops: this.currentOps });
       this.currentBatch = writeBatch(db);
-      this.currentOps = 0;
+      this.currentOps = [];
     }
   }
 
-  set(ref: ReturnType<typeof doc>, data: Record<string, unknown>) {
+  set(
+    ref: ReturnType<typeof doc>,
+    data: Record<string, unknown>,
+    updateFallback?: Record<string, unknown>,
+    onCommitted?: () => void
+  ) {
     this.ensureCapacity();
     this.currentBatch.set(ref, data);
-    this.currentOps++;
+    this.currentOps.push({
+      kind: 'set',
+      ref,
+      setData: data,
+      updateData: updateFallback,
+      onCommitted,
+    });
   }
 
-  update(ref: ReturnType<typeof doc>, data: Record<string, unknown>) {
+  update(
+    ref: ReturnType<typeof doc>,
+    data: Record<string, unknown>,
+    onCommitted?: () => void
+  ) {
     this.ensureCapacity();
     this.currentBatch.update(ref, data);
-    this.currentOps++;
+    this.currentOps.push({
+      kind: 'update',
+      ref,
+      updateData: data,
+      onCommitted,
+    });
   }
 
-  delete(ref: ReturnType<typeof doc>) {
+  delete(ref: ReturnType<typeof doc>, onCommitted?: () => void) {
     this.ensureCapacity();
     this.currentBatch.delete(ref);
-    this.currentOps++;
+    this.currentOps.push({ kind: 'delete', ref, onCommitted });
   }
 
-  async commitAll(pathHint: string): Promise<void> {
-    if (this.currentOps > 0) {
+  async commitAll(
+    pathHint: string,
+    onBatchCommitted?: () => void
+  ): Promise<void> {
+    if (this.currentOps.length > 0) {
       this.batches.push({ batch: this.currentBatch, ops: this.currentOps });
+      this.currentOps = [];
     }
     for (const item of this.batches) {
       try {
         await item.batch.commit();
+        for (const op of item.ops) {
+          op.onCommitted?.();
+        }
+        onBatchCommitted?.();
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, pathHint);
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const isPermOrNotFound =
+          rawMsg.toLowerCase().includes('permission') ||
+          rawMsg.includes('Missing or insufficient') ||
+          rawMsg.toLowerCase().includes('no document to update') ||
+          rawMsg.toLowerCase().includes('not-found');
+
+        if (!isPermOrNotFound) {
+          handleFirestoreError(error, OperationType.WRITE, pathHint);
+        }
+
+        // Fallback seguro item a item: preserva createdAt se o doc já existir no servidor
+        for (const op of item.ops) {
+          const opPath = op.ref.path || pathHint;
+          try {
+            if (op.kind === 'delete') {
+              await deleteDoc(op.ref);
+            } else {
+              const snap = await getDoc(op.ref);
+              if (snap.exists() && op.updateData) {
+                await updateDoc(op.ref, op.updateData);
+              } else if (!snap.exists() && op.setData) {
+                await setDoc(op.ref, op.setData);
+              } else if (op.kind === 'update' && op.updateData) {
+                await updateDoc(op.ref, op.updateData);
+              } else if (op.setData) {
+                await setDoc(op.ref, op.setData);
+              }
+            }
+            op.onCommitted?.();
+          } catch (singleErr) {
+            onBatchCommitted?.();
+            handleFirestoreError(singleErr, OperationType.WRITE, opPath);
+          }
+        }
+        onBatchCommitted?.();
       }
     }
   }
@@ -288,6 +362,7 @@ export interface SyncDiffOptions {
   includeSelos?: boolean;
   includeSinapiGlobal?: boolean;
   onProgress?: (msg: string) => void;
+  onManifestProgress?: (manifest: RemoteSyncManifest) => void;
 }
 
 export interface SyncDiffResult {
@@ -303,7 +378,12 @@ export async function syncDatabaseDiffToFirestore(
   prevManifest: RemoteSyncManifest,
   options: SyncDiffOptions = {}
 ): Promise<SyncDiffResult> {
-  const { includeSelos = false, includeSinapiGlobal = true, onProgress } = options;
+  const {
+    includeSelos = false,
+    includeSinapiGlobal = true,
+    onProgress,
+    onManifestProgress,
+  } = options;
   const nextManifest: RemoteSyncManifest = {
     rootHash: prevManifest.rootHash,
     morarBemUnits: new Map(prevManifest.morarBemUnits),
@@ -361,11 +441,22 @@ export async function syncDatabaseDiffToFirestore(
 
   const queue = new BatchQueue();
 
+  const yieldToMain = () =>
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 0);
+    });
+
   // 2. morarBemUnits (1 doc per UH / PDF laudo)
   onProgress?.('Sincronizando UHs / laudos PDF...');
   const currentUnitIds = new Set<string>();
+  let unitIdx = 0;
   for (const unit of database.morarBemUnits) {
+    if (unitIdx > 0 && unitIdx % 12 === 0) {
+      await yieldToMain();
+    }
+    unitIdx++;
     const docId = sanitizeDocId(unit.id, 'uh');
+    if (currentUnitIds.has(docId)) continue;
     currentUnitIds.add(docId);
     const data = buildUnitDocData(uid, unit);
     const prevHash = prevManifest.morarBemUnits.get(docId);
@@ -374,37 +465,52 @@ export async function syncDatabaseDiffToFirestore(
       continue;
     }
     const ref = doc(db, 'users', uid, 'morarBemUnits', docId);
+    const updatePayload = {
+      selo: data.selo,
+      cpfLimpo: data.cpfLimpo,
+      valorOriginal: data.valorOriginal,
+      unit: data.unit,
+      contentHash: data.contentHash,
+      updatedAt: serverTimestamp(),
+    };
+    const commitManifest = () => {
+      nextManifest.morarBemUnits.set(docId, data.contentHash);
+    };
     if (prevHash) {
-      queue.update(ref, {
-        selo: data.selo,
-        cpfLimpo: data.cpfLimpo,
-        valorOriginal: data.valorOriginal,
-        unit: data.unit,
-        contentHash: data.contentHash,
-        updatedAt: serverTimestamp(),
-      });
+      queue.update(ref, updatePayload, commitManifest);
     } else {
-      queue.set(ref, {
-        ...data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      queue.set(
+        ref,
+        {
+          ...data,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        updatePayload,
+        commitManifest
+      );
     }
-    nextManifest.morarBemUnits.set(docId, data.contentHash);
     writtenDocs++;
   }
   for (const oldId of prevManifest.morarBemUnits.keys()) {
     if (!currentUnitIds.has(oldId)) {
-      queue.delete(doc(db, 'users', uid, 'morarBemUnits', oldId));
-      nextManifest.morarBemUnits.delete(oldId);
+      queue.delete(doc(db, 'users', uid, 'morarBemUnits', oldId), () => {
+        nextManifest.morarBemUnits.delete(oldId);
+      });
       deletedDocs++;
     }
   }
 
   // 3. wcSurveys (1 doc per survey)
   const currentWcIds = new Set<string>();
+  let wcIdx = 0;
   for (const survey of database.wcSurveys) {
+    if (wcIdx > 0 && wcIdx % 25 === 0) {
+      await yieldToMain();
+    }
+    wcIdx++;
     const docId = sanitizeDocId(survey.id, 'wc');
+    if (currentWcIds.has(docId)) continue;
     currentWcIds.add(docId);
     const data = buildWcSurveyDocData(uid, survey);
     const prevHash = prevManifest.wcSurveys.get(docId);
@@ -413,35 +519,50 @@ export async function syncDatabaseDiffToFirestore(
       continue;
     }
     const ref = doc(db, 'users', uid, 'wcSurveys', docId);
+    const updatePayload = {
+      seloUh: data.seloUh,
+      survey: data.survey,
+      contentHash: data.contentHash,
+      updatedAt: serverTimestamp(),
+    };
+    const commitManifest = () => {
+      nextManifest.wcSurveys.set(docId, data.contentHash);
+    };
     if (prevHash) {
-      queue.update(ref, {
-        seloUh: data.seloUh,
-        survey: data.survey,
-        contentHash: data.contentHash,
-        updatedAt: serverTimestamp(),
-      });
+      queue.update(ref, updatePayload, commitManifest);
     } else {
-      queue.set(ref, {
-        ...data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      queue.set(
+        ref,
+        {
+          ...data,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        updatePayload,
+        commitManifest
+      );
     }
-    nextManifest.wcSurveys.set(docId, data.contentHash);
     writtenDocs++;
   }
   for (const oldId of prevManifest.wcSurveys.keys()) {
     if (!currentWcIds.has(oldId)) {
-      queue.delete(doc(db, 'users', uid, 'wcSurveys', oldId));
-      nextManifest.wcSurveys.delete(oldId);
+      queue.delete(doc(db, 'users', uid, 'wcSurveys', oldId), () => {
+        nextManifest.wcSurveys.delete(oldId);
+      });
       deletedDocs++;
     }
   }
 
   // 4. wireMeasurements (1 doc per measurement)
   const currentWireIds = new Set<string>();
+  let wireIdx = 0;
   for (const measurement of database.wireMeasurements) {
+    if (wireIdx > 0 && wireIdx % 25 === 0) {
+      await yieldToMain();
+    }
+    wireIdx++;
     const docId = sanitizeDocId(measurement.id, 'fio');
+    if (currentWireIds.has(docId)) continue;
     currentWireIds.add(docId);
     const data = buildWireMeasurementDocData(uid, measurement);
     const prevHash = prevManifest.wireMeasurements.get(docId);
@@ -450,27 +571,36 @@ export async function syncDatabaseDiffToFirestore(
       continue;
     }
     const ref = doc(db, 'users', uid, 'wireMeasurements', docId);
+    const updatePayload = {
+      seloUh: data.seloUh,
+      measurement: data.measurement,
+      contentHash: data.contentHash,
+      updatedAt: serverTimestamp(),
+    };
+    const commitManifest = () => {
+      nextManifest.wireMeasurements.set(docId, data.contentHash);
+    };
     if (prevHash) {
-      queue.update(ref, {
-        seloUh: data.seloUh,
-        measurement: data.measurement,
-        contentHash: data.contentHash,
-        updatedAt: serverTimestamp(),
-      });
+      queue.update(ref, updatePayload, commitManifest);
     } else {
-      queue.set(ref, {
-        ...data,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      queue.set(
+        ref,
+        {
+          ...data,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        updatePayload,
+        commitManifest
+      );
     }
-    nextManifest.wireMeasurements.set(docId, data.contentHash);
     writtenDocs++;
   }
   for (const oldId of prevManifest.wireMeasurements.keys()) {
     if (!currentWireIds.has(oldId)) {
-      queue.delete(doc(db, 'users', uid, 'wireMeasurements', oldId));
-      nextManifest.wireMeasurements.delete(oldId);
+      queue.delete(doc(db, 'users', uid, 'wireMeasurements', oldId), () => {
+        nextManifest.wireMeasurements.delete(oldId);
+      });
       deletedDocs++;
     }
   }
@@ -481,6 +611,7 @@ export async function syncDatabaseDiffToFirestore(
     for (const [seloKey, entriesMap] of Object.entries(database.sinapiPorSelo || {})) {
       const safeKey = seloKey.slice(0, 128);
       const docId = sanitizeDocId(safeKey, 'selo');
+      if (currentSeloKeys.has(docId)) continue;
       currentSeloKeys.add(docId);
       const entries = capEntriesMap(entriesMap, SINAPI_SELO_MAX_ENTRIES);
       const contentHash = fnv1aHash(JSON.stringify({ seloKey: safeKey, entries }));
@@ -490,30 +621,39 @@ export async function syncDatabaseDiffToFirestore(
         continue;
       }
       const ref = doc(db, 'users', uid, 'sinapiPorSelo', docId);
+      const updatePayload = {
+        seloKey: safeKey,
+        entries,
+        contentHash,
+        updatedAt: serverTimestamp(),
+      };
+      const commitManifest = () => {
+        nextManifest.sinapiPorSelo.set(docId, contentHash);
+      };
       if (prevHash) {
-        queue.update(ref, {
-          seloKey: safeKey,
-          entries,
-          contentHash,
-          updatedAt: serverTimestamp(),
-        });
+        queue.update(ref, updatePayload, commitManifest);
       } else {
-        queue.set(ref, {
-          ownerId: uid,
-          seloKey: safeKey,
-          entries,
-          contentHash,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        queue.set(
+          ref,
+          {
+            ownerId: uid,
+            seloKey: safeKey,
+            entries,
+            contentHash,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          updatePayload,
+          commitManifest
+        );
       }
-      nextManifest.sinapiPorSelo.set(docId, contentHash);
       writtenDocs++;
     }
     for (const oldId of prevManifest.sinapiPorSelo.keys()) {
       if (!currentSeloKeys.has(oldId)) {
-        queue.delete(doc(db, 'users', uid, 'sinapiPorSelo', oldId));
-        nextManifest.sinapiPorSelo.delete(oldId);
+        queue.delete(doc(db, 'users', uid, 'sinapiPorSelo', oldId), () => {
+          nextManifest.sinapiPorSelo.delete(oldId);
+        });
         deletedDocs++;
       }
     }
@@ -540,30 +680,39 @@ export async function syncDatabaseDiffToFirestore(
         continue;
       }
       const ref = doc(db, 'users', uid, 'sinapiBancoBatches', batchId);
+      const updatePayload = {
+        batchIndex: i,
+        entries,
+        contentHash,
+        updatedAt: serverTimestamp(),
+      };
+      const commitManifest = () => {
+        nextManifest.sinapiBancoBatches.set(batchId, contentHash);
+      };
       if (prevHash) {
-        queue.update(ref, {
-          batchIndex: i,
-          entries,
-          contentHash,
-          updatedAt: serverTimestamp(),
-        });
+        queue.update(ref, updatePayload, commitManifest);
       } else {
-        queue.set(ref, {
-          ownerId: uid,
-          batchIndex: i,
-          entries,
-          contentHash,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        queue.set(
+          ref,
+          {
+            ownerId: uid,
+            batchIndex: i,
+            entries,
+            contentHash,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          updatePayload,
+          commitManifest
+        );
       }
-      nextManifest.sinapiBancoBatches.set(batchId, contentHash);
       writtenDocs++;
     }
     for (const oldId of prevManifest.sinapiBancoBatches.keys()) {
       if (!currentSinapiBatchIds.has(oldId)) {
-        queue.delete(doc(db, 'users', uid, 'sinapiBancoBatches', oldId));
-        nextManifest.sinapiBancoBatches.delete(oldId);
+        queue.delete(doc(db, 'users', uid, 'sinapiBancoBatches', oldId), () => {
+          nextManifest.sinapiBancoBatches.delete(oldId);
+        });
         deletedDocs++;
       }
     }
@@ -587,32 +736,41 @@ export async function syncDatabaseDiffToFirestore(
         continue;
       }
       const ref = doc(db, 'users', uid, 'selosBatches', batchId);
+      const updatePayload = {
+        batchIndex: i,
+        recordCount: records.length,
+        records,
+        contentHash,
+        updatedAt: serverTimestamp(),
+      };
+      const commitManifest = () => {
+        nextManifest.selosBatches.set(batchId, contentHash);
+      };
       if (prevHash) {
-        queue.update(ref, {
-          batchIndex: i,
-          recordCount: records.length,
-          records,
-          contentHash,
-          updatedAt: serverTimestamp(),
-        });
+        queue.update(ref, updatePayload, commitManifest);
       } else {
-        queue.set(ref, {
-          ownerId: uid,
-          batchIndex: i,
-          recordCount: records.length,
-          records,
-          contentHash,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        queue.set(
+          ref,
+          {
+            ownerId: uid,
+            batchIndex: i,
+            recordCount: records.length,
+            records,
+            contentHash,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          updatePayload,
+          commitManifest
+        );
       }
-      nextManifest.selosBatches.set(batchId, contentHash);
       writtenDocs++;
     }
     for (const oldId of prevManifest.selosBatches.keys()) {
       if (!currentBatchIds.has(oldId)) {
-        queue.delete(doc(db, 'users', uid, 'selosBatches', oldId));
-        nextManifest.selosBatches.delete(oldId);
+        queue.delete(doc(db, 'users', uid, 'selosBatches', oldId), () => {
+          nextManifest.selosBatches.delete(oldId);
+        });
         deletedDocs++;
       }
     }
@@ -620,7 +778,9 @@ export async function syncDatabaseDiffToFirestore(
 
   if (writtenDocs > 0 || deletedDocs > 0) {
     onProgress?.(`Gravando ${writtenDocs} documento(s) no Firestore...`);
-    await queue.commitAll(userPath);
+    await queue.commitAll(userPath, () => {
+      onManifestProgress?.(nextManifest);
+    });
   }
 
   return {

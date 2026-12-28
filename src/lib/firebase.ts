@@ -95,8 +95,15 @@ export function formatFirestoreErrorMessage(error: unknown): string {
     if (msg.includes('Quota exceeded')) {
       return `Cota gratuita diária do Firestore atingida. A cota reinicia amanhã. Detalhes: https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
     }
-    if (msg.toLowerCase().includes('permission') || msg.includes('Missing or insufficient')) {
-      return 'Permissão negada no Firestore. Verifique se sua conta Google possui e-mail verificado.';
+    if (
+      msg.toLowerCase().includes('permission') ||
+      msg.includes('Missing or insufficient')
+    ) {
+      if (parsed.authInfo?.emailVerified === false) {
+        return 'Permissão negada no Firestore: sua conta Google precisa estar com e-mail verificado.';
+      }
+      const pathInfo = parsed.path ? ` (${parsed.path})` : '';
+      return `Permissão negada ao gravar no Firestore${pathInfo}. Clique em "Baixar do Firestore" para ressincronizar os registros e tente enviar novamente.`;
     }
     return msg;
   } catch {

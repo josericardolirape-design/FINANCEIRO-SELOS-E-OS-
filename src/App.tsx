@@ -159,7 +159,7 @@ export default function App() {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveDatabase(db).catch(() => undefined);
-    }, 250);
+    }, 800);
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
@@ -257,7 +257,13 @@ export default function App() {
           user.uid,
           dbRef.current,
           manifestRef.current,
-          { includeSelos: false, includeSinapiGlobal: true }
+          {
+            includeSelos: false,
+            includeSinapiGlobal: true,
+            onManifestProgress: (partialManifest) => {
+              manifestRef.current = partialManifest;
+            },
+          }
         );
         manifestRef.current = res.manifest;
         if (res.writtenDocs > 0 || res.deletedDocs > 0) {
@@ -277,7 +283,7 @@ export default function App() {
       } finally {
         isSyncingCloudRef.current = false;
       }
-    }, 2000);
+    }, 3500);
 
     return () => {
       if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
@@ -350,6 +356,9 @@ export default function App() {
           includeSinapiGlobal: true,
           onProgress: (msg) =>
             setCloudSync((prev) => ({ ...prev, status: 'saving', message: msg })),
+          onManifestProgress: (partialManifest) => {
+            manifestRef.current = partialManifest;
+          },
         }
       );
       manifestRef.current = res.manifest;
@@ -647,20 +656,37 @@ export default function App() {
                   sinapiBanco,
                   sinapiPorSelo,
                 }) => {
-                  setDb((prev) => ({
-                    ...prev,
-                    selosRecords:
+                  setDb((prev) => {
+                    const mergedSelos =
                       selosRecords.length > 0
-                        ? [...selosRecords, ...prev.selosRecords]
-                        : prev.selosRecords,
-                    morarBemUnits:
-                      morarBemUnits.length > 0
-                        ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                        : prev.morarBemUnits,
-                    sinapiBanco,
-                    sinapiPorSelo,
-                    lastModified: new Date().toISOString(),
-                  }));
+                        ? (() => {
+                            const map = new Map<string, SelosRecord>();
+                            const keyOf = (r: SelosRecord) => {
+                              const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
+                              if (cpf.length === 11) return `cpf:${cpf}`;
+                              return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
+                            };
+                            for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
+                            for (const n of selosRecords) {
+                              const k = keyOf(n);
+                              const ex = map.get(k);
+                              map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
+                            }
+                            return Array.from(map.values());
+                          })()
+                        : prev.selosRecords;
+                    return {
+                      ...prev,
+                      selosRecords: mergedSelos,
+                      morarBemUnits:
+                        morarBemUnits.length > 0
+                          ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
+                          : prev.morarBemUnits,
+                      sinapiBanco,
+                      sinapiPorSelo,
+                      lastModified: new Date().toISOString(),
+                    };
+                  });
                 }}
                 onToast={showToast}
               />
@@ -690,20 +716,37 @@ export default function App() {
                   sinapiBanco,
                   sinapiPorSelo,
                 }) => {
-                  setDb((prev) => ({
-                    ...prev,
-                    selosRecords:
+                  setDb((prev) => {
+                    const mergedSelos =
                       selosRecords.length > 0
-                        ? [...selosRecords, ...prev.selosRecords]
-                        : prev.selosRecords,
-                    morarBemUnits:
-                      morarBemUnits.length > 0
-                        ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                        : prev.morarBemUnits,
-                    sinapiBanco,
-                    sinapiPorSelo,
-                    lastModified: new Date().toISOString(),
-                  }));
+                        ? (() => {
+                            const map = new Map<string, SelosRecord>();
+                            const keyOf = (r: SelosRecord) => {
+                              const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
+                              if (cpf.length === 11) return `cpf:${cpf}`;
+                              return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
+                            };
+                            for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
+                            for (const n of selosRecords) {
+                              const k = keyOf(n);
+                              const ex = map.get(k);
+                              map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
+                            }
+                            return Array.from(map.values());
+                          })()
+                        : prev.selosRecords;
+                    return {
+                      ...prev,
+                      selosRecords: mergedSelos,
+                      morarBemUnits:
+                        morarBemUnits.length > 0
+                          ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
+                          : prev.morarBemUnits,
+                      sinapiBanco,
+                      sinapiPorSelo,
+                      lastModified: new Date().toISOString(),
+                    };
+                  });
                 }}
                 onSendToWireCalc={(u) => {
                   setActiveWireUnitId(u.id);

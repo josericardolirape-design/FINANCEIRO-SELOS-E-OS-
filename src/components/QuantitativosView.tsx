@@ -63,7 +63,12 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   const [selectedMemoryCat, setSelectedMemoryCat] =
     useState<OsServiceCategory | null>(null);
   const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
+  const [visibleCount, setVisibleCount] = useState(60);
   const memoryRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    setVisibleCount(60);
+  }, [search, selectedCat]);
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
@@ -313,7 +318,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EFE7DC]">
-                      {filteredRows.map((r, idx) => {
+                      {filteredRows.slice(0, visibleCount).map((r, idx) => {
                         const catMap = new Map(
                           r.audit.categorias.map((c) => [c.category, c])
                         );
@@ -415,6 +420,30 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                     </tfoot>
                   </table>
                 </ScrollableTable>
+                {filteredRows.length > visibleCount && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-xs text-[#5E4B42]">
+                    <span>
+                      Mostrando <strong>{visibleCount}</strong> de{' '}
+                      <strong>{filteredRows.length}</strong> selos (totais e exportação usam todos).
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount((c) => c + 60)}
+                        className="rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 font-semibold text-[#2D1B14] hover:bg-[#F5ECE2]"
+                      >
+                        Carregar mais 60
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount(filteredRows.length)}
+                        className="rounded-lg px-2.5 py-1.5 font-semibold text-[#D94826] hover:underline"
+                      >
+                        Mostrar todos
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {selectedRow && (

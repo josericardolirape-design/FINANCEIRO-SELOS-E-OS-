@@ -49,7 +49,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const { rows, summary } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma || 16200),
-    [db]
+    [
+      db.morarBemUnits,
+      db.selosRecords,
+      db.wcSurveys,
+      db.sinapiBanco,
+      db.sinapiPorSelo,
+      db.wireFormula,
+      db.tetoPrograma,
+    ]
   );
 
   const parseValor = (raw: string): number => {

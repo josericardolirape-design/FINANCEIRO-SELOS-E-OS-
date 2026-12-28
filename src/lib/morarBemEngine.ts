@@ -115,7 +115,12 @@ export function formatarSeloUhCodigo(
     .replace(/\b(?:UH|RH)\b/gi, '')
     .replace(/\D/g, '');
   if (letraSelo && uhDigits) {
-    const numPad = String(Number.parseInt(uhDigits, 10)).padStart(2, '0');
+    const numInt = Number.parseInt(uhDigits, 10);
+    const numPad = String(numInt).padStart(2, '0');
+    const embeddedMatch = letraSelo.match(/^([A-Z]+)(\d+)$/);
+    if (embeddedMatch && Number.parseInt(embeddedMatch[2], 10) === numInt) {
+      return `${embeddedMatch[1]}${numPad}`;
+    }
     return `${letraSelo}${numPad}`;
   }
 
@@ -132,7 +137,7 @@ export function formatarSeloUhCodigo(
 
 /**
  * Interpreta nomes padronizados de laudo no formato:
- * QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira(.pdf)
+ * QA_U01_LE_07944015464_Maria_da_Conceicao_da_Silva_Oliveira(.pdf/.xlsx)
  * Aceita "_" (underscore) ou "-" (hífen) como separador.
  * - selo: letra após o prefixo Q antes do 1º separador ("QA" -> "A")
  * - unidadeHabitacional: número entre o 1º e o 2º separador sem zeros à esquerda ("U01" -> "1")
@@ -142,7 +147,7 @@ export function formatarSeloUhCodigo(
  */
 export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
   const baseName = String(filename || '')
-    .replace(/\.pdf$/i, '')
+    .replace(/\.(?:pdf|xlsx|xls|xlsm|csv)$/i, '')
     .trim();
 
   const parts = baseName.split(/[_-]+/).filter(Boolean);
@@ -1605,40 +1610,71 @@ export async function processarLaudoPdf(
 }
 
 /**
- * Mescla novas unidades extraídas de PDF com a lista existente.
- * Se já houver UH com o mesmo CPF (11 dígitos) ou mesmo nomeArquivoPdf,
- * atualiza o registro preservando o `id` (mantendo vínculos com Pesquisa WC e medições).
+ * Mescla novas unidades com a lista existente usando o CPF (11 dígitos) como chave principal.
+ * Nunca mescla apenas pelo código do Selo/UH (evita sobrescrever pessoas diferentes com o mesmo selo).
+ * Se nenhum dos dois lados possuir CPF válido, usa o nome do arquivo como fallback.
  */
 export function mesclarUnidadesMorarBem(
   atuais: MorarBemUnit[],
   novas: MorarBemUnit[]
 ): MorarBemUnit[] {
   const result = [...atuais];
+  const byId = new Map<string, number>();
+  const byCpf = new Map<string, number>();
+  const byFileNoCpf = new Map<string, number>();
+
+  const normFile = (s?: string) => (s || '').trim().toLowerCase();
+
+  for (let i = 0; i < result.length; i++) {
+    const ex = result[i];
+    byId.set(ex.id, i);
+    const exCpf = ex.cabecalho.cpfLimpo;
+    if (exCpf && exCpf.length === 11) {
+      if (!byCpf.has(exCpf)) byCpf.set(exCpf, i);
+    } else {
+      const pdfKey = normFile(ex.nomeArquivoPdf);
+      const xlsKey = normFile(ex.osExcelSnapshot?.arquivo);
+      if (pdfKey) byFileNoCpf.set(`pdf:${pdfKey}`, i);
+      if (xlsKey) byFileNoCpf.set(`xls:${xlsKey}`, i);
+    }
+  }
+
   for (const nova of novas) {
     const cpfN = nova.cabecalho.cpfLimpo;
-    const arqN = (nova.nomeArquivoPdf || '').trim().toLowerCase();
-    const seloN = formatarSeloUhCodigo(
-      nova.cabecalho.selo || nova.cabecalho.quadra,
-      nova.cabecalho.unidadeHabitacional,
-      nova.nomeArquivoPdf
-    ).toUpperCase();
-    const idx = result.findIndex((ex) => {
-      if (cpfN && cpfN.length === 11 && ex.cabecalho.cpfLimpo === cpfN) return true;
-      if (arqN && (ex.nomeArquivoPdf || '').trim().toLowerCase() === arqN) return true;
-      if (seloN && seloN !== '—') {
-        const exSelo = formatarSeloUhCodigo(
-          ex.cabecalho.selo || ex.cabecalho.quadra,
-          ex.cabecalho.unidadeHabitacional,
-          ex.nomeArquivoPdf
-        ).toUpperCase();
-        if (exSelo === seloN) return true;
-      }
-      return false;
-    });
-    if (idx >= 0) {
+    const hasCpfN = Boolean(cpfN && cpfN.length === 11);
+    let idx = byId.get(nova.id);
+
+    if (idx === undefined && hasCpfN) {
+      idx = byCpf.get(cpfN);
+    }
+
+    if (idx === undefined && !hasCpfN) {
+      const pdfKey = normFile(nova.nomeArquivoPdf);
+      const xlsKey = normFile(nova.osExcelSnapshot?.arquivo);
+      if (pdfKey) idx = byFileNoCpf.get(`pdf:${pdfKey}`);
+      if (idx === undefined && xlsKey) idx = byFileNoCpf.get(`xls:${xlsKey}`);
+    }
+
+    if (idx !== undefined && idx >= 0) {
       const ex = result[idx];
       const novaIsExcelOnly = !nova.nomeArquivoPdf && Boolean(nova.osExcelSnapshot);
       const exHasPdf = Boolean(ex.nomeArquivoPdf) && ex.itens.length > 0;
+
+      // Se os dados forem exatamente iguais, preserva o registro intacto (evita escrita no Firestore)
+      const sameExcel =
+        ex.osExcelSnapshot &&
+        nova.osExcelSnapshot &&
+        ex.osExcelSnapshot.arquivo === nova.osExcelSnapshot.arquivo &&
+        Math.abs(
+          (ex.osExcelSnapshot.totalCalculado || 0) -
+            (nova.osExcelSnapshot.totalCalculado || 0)
+        ) < 0.01 &&
+        ex.osExcelSnapshot.itens.length === nova.osExcelSnapshot.itens.length;
+
+      if (novaIsExcelOnly && sameExcel && ex.updatedAt === nova.updatedAt) {
+        continue;
+      }
+
       if (novaIsExcelOnly && exHasPdf) {
         // Anexa snapshot Excel OS sem apagar dados extraídos do PDF
         result[idx] = {
@@ -1647,10 +1683,10 @@ export function mesclarUnidadesMorarBem(
           wcAnaliseExcel: nova.wcAnaliseExcel || ex.wcAnaliseExcel,
           valorPago: ex.valorPago ?? nova.valorPago,
           dataPagamento: ex.dataPagamento || nova.dataPagamento,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nova.updatedAt || new Date().toISOString(),
         };
       } else {
-        // Novo PDF substitui dados do PDF mas preserva snapshot Excel OS e pagamentos já lançados
+        // Atualiza mantendo id/createdAt e preservando snapshot/pagamentos existentes
         result[idx] = {
           ...nova,
           id: ex.id,
@@ -1659,11 +1695,28 @@ export function mesclarUnidadesMorarBem(
           wcAnaliseExcel: nova.wcAnaliseExcel || ex.wcAnaliseExcel,
           valorPago: nova.valorPago ?? ex.valorPago,
           dataPagamento: nova.dataPagamento || ex.dataPagamento,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nova.updatedAt || new Date().toISOString(),
         };
       }
     } else {
       result.unshift(nova);
+      // Desloca índices no cache ou simplesmente reconstrói rápido somente para a nova inserção no topo
+      byId.clear();
+      byCpf.clear();
+      byFileNoCpf.clear();
+      for (let i = 0; i < result.length; i++) {
+        const u = result[i];
+        byId.set(u.id, i);
+        const uCpf = u.cabecalho.cpfLimpo;
+        if (uCpf && uCpf.length === 11) {
+          if (!byCpf.has(uCpf)) byCpf.set(uCpf, i);
+        } else {
+          const pdfKey = normFile(u.nomeArquivoPdf);
+          const xlsKey = normFile(u.osExcelSnapshot?.arquivo);
+          if (pdfKey) byFileNoCpf.set(`pdf:${pdfKey}`, i);
+          if (xlsKey) byFileNoCpf.set(`xls:${xlsKey}`, i);
+        }
+      }
     }
   }
   return result;
