@@ -733,7 +733,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="table-scroll">
           <table className="w-full min-w-[640px] border-collapse text-xs">
             <thead>
               <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -925,7 +925,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="table-scroll">
             <table className="w-full min-w-[900px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -1284,7 +1284,7 @@ export const WireCalculatorView: React.FC<WireCalculatorViewProps> = ({
             Nenhuma medição registrada ainda. Clique em <strong>Registrar Medição</strong> acima.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="table-scroll">
             <table className="w-full min-w-[760px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">

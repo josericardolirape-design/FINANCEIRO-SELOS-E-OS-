@@ -995,7 +995,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
 
               {/* SubTab: LAUDO ORIGINAL */}
               {subTab === 'laudo' && (
-                <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+                <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
                   <table className="w-full min-w-[760px] border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#2D1B14] text-left text-white">
@@ -1088,7 +1088,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+                  <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[920px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-emerald-700 text-left text-white">
@@ -1378,7 +1378,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                     })()}
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+                  <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[980px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-amber-600 text-left text-white">
@@ -1592,7 +1592,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                       <option value="global">Tabela de Referência PE (Base)</option>
                     </select>
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+                  <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
                     <table className="w-full min-w-[820px] border-collapse text-xs">
                       <thead>
                         <tr className="bg-[#2D1B14] text-left text-white">

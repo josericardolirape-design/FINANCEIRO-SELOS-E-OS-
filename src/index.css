@@ -54,6 +54,39 @@
   padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
 }
 
+/* Always-visible, easy-to-grab scrollbars for wide Excel-style tables */
+.table-scroll {
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: auto;
+  scrollbar-color: #A99585 #F5ECE2;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table-scroll::-webkit-scrollbar {
+  height: 11px;
+  width: 11px;
+}
+
+.table-scroll::-webkit-scrollbar-track {
+  background: #F5ECE2;
+  border-radius: 9999px;
+}
+
+.table-scroll::-webkit-scrollbar-thumb {
+  background-color: #A99585;
+  border-radius: 9999px;
+  border: 2px solid #F5ECE2;
+}
+
+.table-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #7D6859;
+}
+
+.table-scroll::-webkit-scrollbar-thumb:active {
+  background-color: #2D1B14;
+}
+
 /* Official Google Sign-In button styles */
 .gsi-material-button {
   -moz-user-select: none;

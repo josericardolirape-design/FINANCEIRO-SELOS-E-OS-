@@ -11,6 +11,7 @@ import {
   exportarRelatorioFiosExcel,
   exportarRelatorioFiosPdf,
 } from '../lib/wireEngine';
+import { ScrollableTable } from './ScrollableTable';
 
 interface ReportsViewProps {
   db: AppDatabase;
@@ -229,7 +230,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
             Importe uma planilha consolidada Selos na <strong>Biblioteca</strong> para exibir o resumo por município.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollableTable>
             <table className="w-full min-w-[760px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -319,7 +320,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </ScrollableTable>
         )}
       </section>
 
@@ -335,7 +336,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
             Envie PDFs ou planilhas OS na <strong>Biblioteca</strong> para gerar o comparativo por atividade.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollableTable>
             <table className="w-full min-w-[1140px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -411,7 +412,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </ScrollableTable>
         )}
       </section>
 
@@ -435,7 +436,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
           </p>
         ) : (
           <div className="space-y-4 p-4">
-            <div className="overflow-x-auto rounded-xl border border-[#E8DFD3]">
+            <div className="table-scroll rounded-xl border border-[#E8DFD3]">
               <table className="w-full min-w-[660px] border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -499,7 +500,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
               </table>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-[#E8DFD3]">
+            <div className="table-scroll rounded-xl border border-[#E8DFD3]">
               <table className="w-full min-w-[700px] border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#3F261C] text-left font-semibold text-[#F7F1E8]">
@@ -564,7 +565,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
             Registre vistorias em <strong>Quantitativos → WC & Cerâmica</strong> para preencher esta tabela.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="table-scroll">
             <table className="w-full min-w-[420px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">

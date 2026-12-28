@@ -1344,7 +1344,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   />
                 </div>
               </div>
-              <div className="overflow-x-auto">
+              <div className="table-scroll">
                 <table className="w-full min-w-[780px] border-collapse text-xs">
                   <thead>
                     <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">

@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { formatCurrencyBRL } from '../lib/db';
 import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
+import { ScrollableTable } from './ScrollableTable';
 
 interface DashboardViewProps {
   db: AppDatabase;
@@ -274,7 +275,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <ScrollableTable>
             <table className="w-full min-w-[820px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
@@ -359,21 +361,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 })}
               </tbody>
             </table>
-            {rows.length > previewRows.length && (
-              <div className="flex items-center justify-between border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-xs text-[#5E4B42]">
-                <span>
-                  Mostrando {previewRows.length} de {rows.length} selos.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('cruzamento')}
-                  className="font-bold text-[#D94826] hover:underline"
-                >
-                  Ver todos os selos →
-                </button>
-              </div>
-            )}
-          </div>
+          </ScrollableTable>
+          {rows.length > previewRows.length && (
+            <div className="flex items-center justify-between border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-xs text-[#5E4B42]">
+              <span>
+                Mostrando {previewRows.length} de {rows.length} selos.
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('cruzamento')}
+                className="font-bold text-[#D94826] hover:underline"
+              >
+                Ver todos os selos →
+              </button>
+            </div>
+          )}
+        </>
         )}
       </section>
 

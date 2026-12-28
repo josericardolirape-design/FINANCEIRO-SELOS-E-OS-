@@ -8,6 +8,7 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
+  X,
 } from 'lucide-react';
 import type {
   AppDatabase,
@@ -22,6 +23,7 @@ import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
 import { OS_SERVICE_META } from '../lib/osAuditEngine';
 import { WireCalculatorView } from './WireCalculatorView';
 import { WcSurveyView } from './WcSurveyView';
+import { ScrollableTable } from './ScrollableTable';
 
 export type QuantitativosTab = 'servicos' | 'fios' | 'wc';
 
@@ -58,6 +60,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
+  const memoryRef = React.useRef<HTMLDivElement>(null);
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
@@ -101,6 +104,21 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
     }
     return { totals, grand };
   }, [filteredRows]);
+
+  const selectedRow = useMemo(
+    () => (expandedId ? filteredRows.find((r) => r.id === expandedId) ?? null : null),
+    [expandedId, filteredRows]
+  );
+
+  const handleSelectRow = (id: string) => {
+    const next = expandedId === id ? null : id;
+    setExpandedId(next);
+    if (next) {
+      window.setTimeout(() => {
+        memoryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    }
+  };
 
   const handleExport = () => {
     if (compiledRows.length === 0) {
@@ -257,48 +275,55 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[1220px] border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
-                      <th className="sticky left-0 z-10 bg-[#2D1B14] px-3.5 py-3 border-r border-white/10">
-                        Selo / UH
-                      </th>
-                      <th className="px-3 py-3 border-r border-white/10">Beneficiário</th>
-                      {ORDERED_CATEGORIES.map((k) => (
-                        <th
-                          key={k}
-                          className="px-2.5 py-3 text-right whitespace-nowrap border-r border-white/10"
-                        >
-                          {OS_SERVICE_META[k].shortLabel}
+            <div className="space-y-4">
+              <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
+                <ScrollableTable>
+                  <table className="w-full min-w-[1160px] border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                        <th className="sticky left-0 z-10 bg-[#2D1B14] px-3 py-3 border-r border-white/10">
+                          Selo / UH
                         </th>
-                      ))}
-                      <th className="px-3 py-3 text-right whitespace-nowrap bg-[#3F261C]">
-                        Total
-                      </th>
-                      <th className="px-2 py-3 w-8 text-center">Mem.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EFE7DC]">
-                    {filteredRows.map((r, idx) => {
-                      const catMap = new Map(
-                        r.audit.categorias.map((c) => [c.category, c])
-                      );
-                      const tot = r.audit.categorias.reduce(
-                        (a, c) => a + c.totalValor,
-                        0
-                      );
-                      const isExp = expandedId === r.id;
-                      const rowBg = idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white';
-                      return (
-                        <React.Fragment key={r.id}>
+                        <th className="px-3 py-3 border-r border-white/10">Beneficiário</th>
+                        {ORDERED_CATEGORIES.map((k) => (
+                          <th
+                            key={k}
+                            className="px-2.5 py-3 text-right whitespace-nowrap border-r border-white/10"
+                          >
+                            {OS_SERVICE_META[k].shortLabel}
+                          </th>
+                        ))}
+                        <th className="px-3 py-3 text-right whitespace-nowrap bg-[#3F261C]">
+                          Total
+                        </th>
+                        <th className="px-2 py-3 w-10 text-center">Mem.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFE7DC]">
+                      {filteredRows.map((r, idx) => {
+                        const catMap = new Map(
+                          r.audit.categorias.map((c) => [c.category, c])
+                        );
+                        const tot = r.audit.categorias.reduce(
+                          (a, c) => a + c.totalValor,
+                          0
+                        );
+                        const isExp = expandedId === r.id;
+                        const rowBg = isExp
+                          ? 'bg-[#FBF0E4]'
+                          : idx % 2 === 1
+                            ? 'bg-[#FCF9F4]'
+                            : 'bg-white';
+                        return (
                           <tr
-                            onClick={() => setExpandedId(isExp ? null : r.id)}
+                            key={r.id}
+                            onClick={() => handleSelectRow(r.id)}
                             className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
                           >
                             <td
-                              className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 whitespace-nowrap ${rowBg}`}
+                              className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3 py-2 whitespace-nowrap ${
+                                isExp ? 'border-l-4 border-l-[#D94826]' : ''
+                              } ${rowBg}`}
                             >
                               <p className="font-mono font-bold text-[#2D1B14]">
                                 {r.selo} · UH {r.uh}
@@ -307,7 +332,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                                 {r.cpf}
                               </p>
                             </td>
-                            <td className="border-r border-[#EFE7DC] px-3 py-2 font-medium text-[#231611] max-w-[175px] truncate">
+                            <td className="border-r border-[#EFE7DC] px-3 py-2 font-medium text-[#231611] max-w-[165px] truncate">
                               {r.proprietario}
                             </td>
                             {ORDERED_CATEGORIES.map((k) => {
@@ -334,71 +359,87 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                               )}
                             </td>
                           </tr>
-                          {isExp && (
-                            <tr className="bg-[#F9F2E8]">
-                              <td colSpan={ORDERED_CATEGORIES.length + 4} className="p-4">
-                                <p className="mb-2.5 text-xs font-bold text-[#2D1B14]">
-                                  Memória de cálculo · {r.selo} ({r.proprietario})
-                                </p>
-                                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                                  {r.audit.categorias.map((c) => (
-                                    <div
-                                      key={c.category}
-                                      className="rounded-xl border border-[#E8DFD3] bg-white p-3"
-                                    >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-bold text-[#2D1B14]">
-                                          {c.label}
-                                        </span>
-                                        <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums">
-                                          {formatCurrencyBRL(c.totalValor)}
-                                        </span>
-                                      </div>
-                                      <p className="mt-1 text-[11px] text-[#857065]">
-                                        {c.count} item(ns)
-                                        {c.confiancaMedia
-                                          ? ` · confiança ${c.confiancaMedia}%`
-                                          : ''}
-                                      </p>
-                                      {c.justificativaTop && (
-                                        <p className="mt-1 text-[11px] text-[#2B7A4B]">
-                                          {c.justificativaTop}
-                                        </p>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono text-xs font-bold text-[#2D1B14]">
-                      <td className="sticky left-0 z-10 bg-[#F5ECE2] px-3.5 py-3 border-r border-[#E8DFD3]">
-                        TOTAL GERAL
-                      </td>
-                      <td className="px-3 py-3 font-sans border-r border-[#E8DFD3]">
-                        {filteredRows.length} selo(s)
-                      </td>
-                      {ORDERED_CATEGORIES.map((k) => (
-                        <td
-                          key={k}
-                          className="px-2.5 py-3 text-right tabular-nums whitespace-nowrap border-r border-[#E8DFD3]"
-                        >
-                          {formatCurrencyBRL(columnTotals.totals.get(k) || 0)}
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono text-xs font-bold text-[#2D1B14]">
+                        <td className="sticky left-0 z-10 bg-[#F5ECE2] px-3 py-3 border-r border-[#E8DFD3]">
+                          TOTAL GERAL
                         </td>
-                      ))}
-                      <td className="bg-[#EADCCB] px-3 py-3 text-right tabular-nums whitespace-nowrap text-[#2D1B14]">
-                        {formatCurrencyBRL(columnTotals.grand)}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
-                </table>
+                        <td className="px-3 py-3 font-sans border-r border-[#E8DFD3]">
+                          {filteredRows.length} selo(s)
+                        </td>
+                        {ORDERED_CATEGORIES.map((k) => (
+                          <td
+                            key={k}
+                            className="px-2.5 py-3 text-right tabular-nums whitespace-nowrap border-r border-[#E8DFD3]"
+                          >
+                            {formatCurrencyBRL(columnTotals.totals.get(k) || 0)}
+                          </td>
+                        ))}
+                        <td className="bg-[#EADCCB] px-3 py-3 text-right tabular-nums whitespace-nowrap text-[#2D1B14]">
+                          {formatCurrencyBRL(columnTotals.grand)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </ScrollableTable>
               </div>
+
+              {selectedRow && (
+                <div
+                  ref={memoryRef}
+                  className="rounded-2xl border border-[#D94826]/30 bg-[#FFFBF5] p-4 sm:p-5 shadow-sm"
+                >
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#D94826]">
+                        Memória de cálculo
+                      </p>
+                      <h3 className="text-sm font-extrabold text-[#2D1B14]">
+                        {selectedRow.selo} · UH {selectedRow.uh} — {selectedRow.proprietario}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(null)}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E0D3C3] bg-white px-2.5 text-xs font-semibold text-[#5E4B42] hover:bg-[#F5ECE2] hover:text-[#2D1B14]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>Fechar</span>
+                    </button>
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {selectedRow.audit.categorias.map((c) => (
+                      <div
+                        key={c.category}
+                        className="rounded-xl border border-[#E8DFD3] bg-white p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-bold text-[#2D1B14]">
+                            {c.label}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#D94826] tabular-nums whitespace-nowrap">
+                            {formatCurrencyBRL(c.totalValor)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[#857065]">
+                          {c.count} item(ns)
+                          {c.confiancaMedia ? ` · confiança ${c.confiancaMedia}%` : ''}
+                        </p>
+                        {c.justificativaTop && (
+                          <p className="mt-1 text-[11px] text-[#2B7A4B]">
+                            {c.justificativaTop}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

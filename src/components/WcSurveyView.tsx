@@ -28,6 +28,7 @@ import {
   formatarSeloUhCodigo,
   parseNomeArquivoLaudo,
 } from '../lib/morarBemEngine';
+import { ScrollableTable } from './ScrollableTable';
 import {
   FOLDER_INPUT_ATTRS,
   isExcelOrCsvFile,
@@ -684,8 +685,9 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
       </div>
 
       {/* Tabela */}
-      <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
-        <table className="w-full min-w-[1040px] border-collapse text-sm">
+      <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+        <ScrollableTable>
+          <table className="w-full min-w-[1040px] border-collapse text-sm">
           <thead>
             <tr className="bg-blue-950 text-left text-xs font-semibold text-white">
               <th className="px-3 py-3 whitespace-nowrap">Selo / UH</th>
@@ -836,6 +838,7 @@ export const WcSurveyView: React.FC<WcSurveyViewProps> = ({
             )}
           </tbody>
         </table>
+        </ScrollableTable>
       </div>
 
       {/* Modal de Edição */}

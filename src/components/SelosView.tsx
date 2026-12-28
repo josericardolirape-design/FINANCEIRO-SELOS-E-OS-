@@ -24,6 +24,7 @@ import {
   coletarArquivosDoDrop,
   isExcelOrCsvFile,
 } from '../lib/fileCollector';
+import { ScrollableTable } from './ScrollableTable';
 
 interface SelosViewProps {
   records: SelosRecord[];
@@ -511,7 +512,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
 
       {/* Content Tables */}
       {tab === 'municipios' ? (
-        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+        <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
           <table className="w-full min-w-[720px] border-collapse text-sm">
             <thead>
               <tr className="bg-blue-950 text-left text-xs font-semibold text-white">
@@ -578,7 +579,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </table>
         </div>
       ) : tab === 'resumo' ? (
-        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
+        <div className="table-scroll rounded-xl border border-[#E8DFD3] bg-white">
           <table className="w-full min-w-[920px] border-collapse text-sm">
             <thead>
               <tr className="text-xs font-semibold text-white">
@@ -674,8 +675,9 @@ export const SelosView: React.FC<SelosViewProps> = ({
           </table>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#E8DFD3] bg-white">
-          <table className="w-full min-w-[1680px] border-collapse text-xs">
+        <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+          <ScrollableTable>
+            <table className="w-full min-w-[1680px] border-collapse text-xs">
             <thead>
               <tr className="text-white">
                 <th className="bg-[#3F261C] px-2.5 py-3 text-left">[A] Município</th>
@@ -777,6 +779,7 @@ export const SelosView: React.FC<SelosViewProps> = ({
               )}
             </tbody>
           </table>
+          </ScrollableTable>
         </div>
       )}
 
