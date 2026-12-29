@@ -23,6 +23,7 @@ import {
   OS_SERVICE_META,
   type OsServiceAuditSummary,
 } from './osAuditEngine';
+import { formatarPoligonal } from './morarBemEngine';
 
 export type ReconciliationStatus =
   | 'bateu'
@@ -42,11 +43,13 @@ export interface ReconciliationRow {
   cpfLimpo: string;
   municipio: string;
   nucleo: string;
+  poligonal: string;
   status: ReconciliationStatus;
   matchMethod: string;
   // Valores originais enviados
   hasPdf: boolean;
   hasExcel: boolean;
+  leituraParcialExcel: boolean;
   valorPdfOriginal: number;
   valorExcelOrcado: number;
   valorExcelMedido: number;
@@ -54,6 +57,13 @@ export interface ReconciliationRow {
   // Valor já pago (executado)
   valorPago: number;
   saldoAPagar: number;
+  // Adição & Supressão manual e Sugestão de Adequação
+  valorAdicoes: number;
+  valorSupressoes: number;
+  saldoAdequacao: number; // adicoes - supressoes
+  itensAdicionadosResumo: string[];
+  itensSuprimidosResumo: string[];
+  sugestaoAdequacao: string;
   // Análise WC e Fiações
   wcStatusLabel: string;
   valorWcNoLaudo: number;
@@ -91,11 +101,14 @@ export interface ReconciliationSummary {
   comErroEletricaCount: number;
   omissaoCeramicaWcCount: number;
   pagosCount: number;
+  comAdequacaoCount: number;
   somaPdfOriginal: number;
   somaExcelOrcado: number;
   somaDiferencaPdfExcel: number;
   somaAcrescimoWc: number;
   somaAjusteFios: number;
+  somaAdicoes: number;
+  somaSupressoes: number;
   somaEstimadoPosAnalise: number;
   somaValorPago: number;
   somaSaldoAPagar: number;
@@ -211,7 +224,12 @@ function estimarImpactoWc(
 
   const wcCompsJaAdicionados = unit
     ? unit.complementos
-        .filter((c) => c.incluir && normText(c.ambiente).includes('WC'))
+        .filter(
+          (c) =>
+            c.incluir &&
+            c.tipo !== 'supressao' &&
+            normText(c.ambiente).includes('WC')
+        )
         .reduce((acc, c) => acc + c.valorTotal, 0)
     : 0;
 
@@ -316,6 +334,47 @@ function cleanBeneficiarioName(raw: string | undefined): string {
     .trim();
 }
 
+function buildSugestaoAdequacao(params: {
+  omissaoCeramicaWc: boolean;
+  acrescimoWc: number;
+  temProblemaEletrica: boolean;
+  ajusteFios: number;
+  acimaDoTeto: boolean;
+  saldoTeto: number;
+  adicoesCount: number;
+  supressoesCount: number;
+}): string {
+  const parts: string[] = [];
+  if (params.omissaoCeramicaWc && params.acrescimoWc > 0) {
+    parts.push(`+ Cerâm. WC (R$ ${params.acrescimoWc.toFixed(0)})`);
+  }
+  if (params.temProblemaEletrica && params.ajusteFios > 20) {
+    parts.push(`+ Fiação (R$ ${params.ajusteFios.toFixed(0)})`);
+  } else if (params.temProblemaEletrica) {
+    parts.push('Revisar elétrica');
+  }
+  if (params.acimaDoTeto && params.saldoTeto < -0.5) {
+    parts.push(`Suprimir R$ ${Math.abs(params.saldoTeto).toFixed(0)} (teto)`);
+  }
+  if (parts.length > 0) return parts.join(' · ');
+  if (params.adicoesCount > 0 || params.supressoesCount > 0) {
+    return `Ajustado (+${params.adicoesCount} / -${params.supressoesCount})`;
+  }
+  return 'Conforme';
+}
+
+interface ReconCacheEntry {
+  units: AppDatabase['morarBemUnits'];
+  selos: AppDatabase['selosRecords'];
+  wc: AppDatabase['wcSurveys'];
+  sinapi: AppDatabase['sinapiBanco'];
+  sinapiPorSelo: AppDatabase['sinapiPorSelo'];
+  wireFormula: AppDatabase['wireFormula'];
+  teto: number;
+  result: { rows: ReconciliationRow[]; summary: ReconciliationSummary };
+}
+let reconCache: ReconCacheEntry | null = null;
+
 export function gerarCruzamentoCompleto(
   db: AppDatabase,
   tetoOverride?: number
@@ -324,6 +383,19 @@ export function gerarCruzamentoCompleto(
     Number.isFinite(tetoOverride) && (tetoOverride as number) > 0
       ? (tetoOverride as number)
       : db.tetoPrograma || 16200;
+
+  if (
+    reconCache &&
+    reconCache.units === db.morarBemUnits &&
+    reconCache.selos === db.selosRecords &&
+    reconCache.wc === db.wcSurveys &&
+    reconCache.sinapi === db.sinapiBanco &&
+    reconCache.sinapiPorSelo === db.sinapiPorSelo &&
+    reconCache.wireFormula === db.wireFormula &&
+    reconCache.teto === teto
+  ) {
+    return reconCache.result;
+  }
 
   const matchedSelosIds = new Set<string>();
   const rows: ReconciliationRow[] = [];
@@ -530,18 +602,34 @@ export function gerarCruzamentoCompleto(
     const hasPdf = Boolean(unit.nomeArquivoPdf) || unit.itens.length > 0;
     const hasExcel = Boolean(excelRec || osXls);
     const valorPdf = hasPdf ? Number(unit.valorOriginal.toFixed(2)) : 0;
-    // Prioriza total real calculado do Excel OS individual se importado
-    const valorExcel = osXls
-      ? Number(osXls.totalCalculado.toFixed(2))
-      : excelRec
-        ? Number(excelRec.valorOrcado.toFixed(2))
-        : 0;
+    // Prioriza total reportado quando a leitura linha-a-linha do Excel estiver parcial (> R$ 50 de diferença)
+    let leituraParcialExcel = false;
+    let valorExcel = 0;
+    if (osXls) {
+      if (
+        osXls.totalReportado > 0 &&
+        Math.abs(osXls.totalCalculado - osXls.totalReportado) > 50
+      ) {
+        valorExcel = Number(osXls.totalReportado.toFixed(2));
+        leituraParcialExcel = true;
+      } else {
+        valorExcel = Number(
+          (osXls.totalCalculado > 0
+            ? osXls.totalCalculado
+            : osXls.totalReportado
+          ).toFixed(2)
+        );
+      }
+    } else if (excelRec) {
+      valorExcel = Number(excelRec.valorOrcado.toFixed(2));
+    }
     const valorMedido = excelRec ? Number(excelRec.valorMedido.toFixed(2)) : 0;
     const diff = hasPdf && hasExcel ? Number((valorPdf - valorExcel).toFixed(2)) : 0;
 
     let status: ReconciliationStatus = 'so_pdf';
     if (hasPdf && hasExcel) {
-      status = Math.abs(diff) <= 0.5 ? 'bateu' : 'divergencia';
+      // Regra geral: PDF e Excel devem bater com variação de até R$ 1,00 (centavos/arredondamento)
+      status = Math.abs(diff) <= 1.0 ? 'bateu' : 'divergencia';
     } else if (!hasPdf && hasExcel) {
       status = 'so_excel';
     }
@@ -567,6 +655,24 @@ export function gerarCruzamentoCompleto(
       Math.max(0, wireRes.custoCalibrado - fiosNoLaudo).toFixed(2)
     );
 
+    // Adições e Supressões lançadas manualmente para este selo
+    const ativos = (unit.complementos || []).filter((c) => c.incluir);
+    const adicoesAtivas = ativos.filter((c) => c.tipo !== 'supressao');
+    const supressoesAtivas = ativos.filter((c) => c.tipo === 'supressao');
+    const valorAdicoes = Number(
+      adicoesAtivas.reduce((a, c) => a + Math.abs(c.valorTotal || 0), 0).toFixed(2)
+    );
+    const valorSupressoes = Number(
+      supressoesAtivas.reduce((a, c) => a + Math.abs(c.valorTotal || 0), 0).toFixed(2)
+    );
+    const saldoAdequacao = Number((valorAdicoes - valorSupressoes).toFixed(2));
+    const itensAdicionadosResumo = adicoesAtivas.map((c) =>
+      (c.descricao || 'Serviço').slice(0, 32)
+    );
+    const itensSuprimidosResumo = supressoesAtivas.map((c) =>
+      (c.descricao || 'Serviço').slice(0, 32)
+    );
+
     const acrescimoWcTotal = Number(
       Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado).toFixed(2)
     );
@@ -574,13 +680,19 @@ export function gerarCruzamentoCompleto(
       ? audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
         ? audit.calculoPdf.somaRealItens
         : valorPdf
-      : audit.calculoExcel && audit.calculoExcel.somaRealItens > 0
-        ? audit.calculoExcel.somaRealItens
-        : valorExcel;
+      : valorExcel > 0
+        ? valorExcel
+        : audit.calculoExcel && audit.calculoExcel.somaRealItens > 0
+          ? audit.calculoExcel.somaRealItens
+          : 0;
     const valorEstimadoPosAnalise = Number(
-      (valorBase + acrescimoWcTotal + ajusteFiosLiquido).toFixed(2)
+      Math.max(
+        0,
+        valorBase + acrescimoWcTotal + ajusteFiosLiquido + saldoAdequacao
+      ).toFixed(2)
     );
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
+    const acimaDoTeto = valorEstimadoPosAnalise > teto + 0.01;
     const variacaoPct =
       valorBase > 0
         ? Number(
@@ -612,6 +724,27 @@ export function gerarCruzamentoCompleto(
       cleanBeneficiarioName(excelRec?.beneficiario) ||
       '—';
 
+    // Poligonal da Coluna G (Excel via CPF) com fallback no cabeçalho do PDF — sempre formatada ("Mustardinha Pol 1")
+    const poligonalRaw =
+      (excelRec?.poligonal && excelRec.poligonal !== '—' ? excelRec.poligonal : '') ||
+      (unit.cabecalho.poligonal && unit.cabecalho.poligonal !== '—'
+        ? unit.cabecalho.poligonal
+        : '') ||
+      excelRec?.nucleo ||
+      '—';
+    const poligonal = formatarPoligonal(poligonalRaw);
+
+    const sugestaoAdequacao = buildSugestaoAdequacao({
+      omissaoCeramicaWc: audit.omissaoCeramicaWc,
+      acrescimoWc: acrescimoWcTotal,
+      temProblemaEletrica: audit.eletrica.temProblema,
+      ajusteFios: ajusteFiosLiquido,
+      acimaDoTeto,
+      saldoTeto,
+      adicoesCount: adicoesAtivas.length,
+      supressoesCount: supressoesAtivas.length,
+    });
+
     rows.push({
       id: `rec-pdf-${unit.id}`,
       chave: `${unit.cabecalho.selo}-${unit.cabecalho.unidadeHabitacional}`,
@@ -621,17 +754,25 @@ export function gerarCruzamentoCompleto(
       cpf: unit.cabecalho.cpf || '—',
       cpfLimpo: unit.cabecalho.cpfLimpo || '',
       municipio: unit.cabecalho.cidade || excelRec?.municipio || '—',
-      nucleo: unit.cabecalho.poligonal || excelRec?.nucleo || '—',
+      nucleo: poligonal,
+      poligonal,
       status,
       matchMethod: matchMethodLabel,
       hasPdf,
       hasExcel,
+      leituraParcialExcel,
       valorPdfOriginal: valorPdf,
       valorExcelOrcado: valorExcel,
       valorExcelMedido: valorMedido,
       diferencaPdfExcel: diff,
       valorPago,
       saldoAPagar,
+      valorAdicoes,
+      valorSupressoes,
+      saldoAdequacao,
+      itensAdicionadosResumo,
+      itensSuprimidosResumo,
+      sugestaoAdequacao,
       wcStatusLabel: audit.omissaoCeramicaWc
         ? 'Cerâm. WC Omitida'
         : wcEst.statusLabel,
@@ -644,7 +785,7 @@ export function gerarCruzamentoCompleto(
       valorEstimadoPosAnalise,
       tetoPrograma: teto,
       saldoTeto,
-      acimaDoTeto: valorEstimadoPosAnalise > teto + 0.01,
+      acimaDoTeto,
       riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
       variacaoOriginalPct: variacaoPct,
       morarBemUnit: unit,
@@ -683,6 +824,7 @@ export function gerarCruzamentoCompleto(
       (valorBase + wcEst.acrescimoWc).toFixed(2)
     );
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
+    const acimaDoTeto = valorEstimadoPosAnalise > teto + 0.01;
     const variacaoPct =
       valorBase > 0
         ? Number(
@@ -693,6 +835,17 @@ export function gerarCruzamentoCompleto(
     const saldoAPagar = Number(
       Math.max(0, valorEstimadoPosAnalise - valorPago).toFixed(2)
     );
+    const poligonal = formatarPoligonal(r.poligonal || r.nucleo || '—');
+    const sugestaoAdequacao = buildSugestaoAdequacao({
+      omissaoCeramicaWc: false,
+      acrescimoWc: wcEst.acrescimoWc,
+      temProblemaEletrica: false,
+      ajusteFios: 0,
+      acimaDoTeto,
+      saldoTeto,
+      adicoesCount: 0,
+      supressoesCount: 0,
+    });
 
     rows.push({
       id: `rec-xls-${r.id}`,
@@ -705,17 +858,25 @@ export function gerarCruzamentoCompleto(
         : '—',
       cpfLimpo: cpfExcel,
       municipio: r.municipio || '—',
-      nucleo: r.nucleo || '—',
+      nucleo: poligonal,
+      poligonal,
       status: 'so_excel',
       matchMethod: 'Apenas no Excel',
       hasPdf: false,
       hasExcel: true,
+      leituraParcialExcel: false,
       valorPdfOriginal: 0,
       valorExcelOrcado: valorBase,
       valorExcelMedido: Number(r.valorMedido.toFixed(2)),
       diferencaPdfExcel: Number((-valorBase).toFixed(2)),
       valorPago,
       saldoAPagar,
+      valorAdicoes: 0,
+      valorSupressoes: 0,
+      saldoAdequacao: 0,
+      itensAdicionadosResumo: [],
+      itensSuprimidosResumo: [],
+      sugestaoAdequacao,
       wcStatusLabel: wcEst.statusLabel,
       valorWcNoLaudo: wcEst.valorWcNoLaudo,
       acrescimoWcEstimado: wcEst.acrescimoWc,
@@ -726,7 +887,7 @@ export function gerarCruzamentoCompleto(
       valorEstimadoPosAnalise,
       tetoPrograma: teto,
       saldoTeto,
-      acimaDoTeto: valorEstimadoPosAnalise > teto + 0.01,
+      acimaDoTeto,
       riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
       variacaoOriginalPct: variacaoPct,
       selosRecord: r,
@@ -758,6 +919,9 @@ export function gerarCruzamentoCompleto(
     comErroEletricaCount: rows.filter((r) => r.audit.eletrica.temProblema).length,
     omissaoCeramicaWcCount: rows.filter((r) => r.audit.omissaoCeramicaWc).length,
     pagosCount: rows.filter((r) => r.valorPago > 0).length,
+    comAdequacaoCount: rows.filter(
+      (r) => r.valorAdicoes > 0 || r.valorSupressoes > 0
+    ).length,
     somaPdfOriginal: Number(
       rows.reduce((a, r) => a + r.valorPdfOriginal, 0).toFixed(2)
     ),
@@ -776,6 +940,12 @@ export function gerarCruzamentoCompleto(
     somaAjusteFios: Number(
       rows.reduce((a, r) => a + r.ajusteFiosLiquido, 0).toFixed(2)
     ),
+    somaAdicoes: Number(
+      rows.reduce((a, r) => a + r.valorAdicoes, 0).toFixed(2)
+    ),
+    somaSupressoes: Number(
+      rows.reduce((a, r) => a + r.valorSupressoes, 0).toFixed(2)
+    ),
     somaEstimadoPosAnalise,
     somaValorPago,
     somaSaldoAPagar: Number(
@@ -791,7 +961,18 @@ export function gerarCruzamentoCompleto(
       .length,
   };
 
-  return { rows, summary };
+  const result = { rows, summary };
+  reconCache = {
+    units: db.morarBemUnits,
+    selos: db.selosRecords,
+    wc: db.wcSurveys,
+    sinapi: db.sinapiBanco,
+    sinapiPorSelo: db.sinapiPorSelo,
+    wireFormula: db.wireFormula,
+    teto,
+    result,
+  };
+  return result;
 }
 
 export function exportarCruzamentoExcel(
@@ -839,13 +1020,18 @@ export function exportarCruzamentoExcel(
       'UH',
       'PROPRIETÁRIO / BENEFICIÁRIO',
       'MUNICÍPIO',
-      'NÚCLEO',
+      'POLIGONAL',
       'VÍNCULO',
       'STATUS CRUZAMENTO',
       'ERRO CÁLCULO INTERNO',
       'PDF ORIGINAL (R$)',
       'EXCEL ORÇADO (R$)',
       'DIF. PDF - EXCEL (R$)',
+      'SUGESTÃO DE ADEQUAÇÃO',
+      'ADIÇÕES (R$)',
+      'SUPRESSÕES (R$)',
+      'SALDO ADEQUAÇÃO (R$)',
+      'SERVIÇOS ADIC. / SUP.',
       'VALOR PAGO (R$)',
       'SALDO A PAGAR (R$)',
       'CERÂMICA WC (INFERIDA)',
@@ -866,7 +1052,7 @@ export function exportarCruzamentoExcel(
       r.uh,
       r.proprietario,
       r.municipio,
-      r.nucleo,
+      r.poligonal,
       r.matchMethod,
       r.status === 'bateu'
         ? 'BATEU'
@@ -879,6 +1065,14 @@ export function exportarCruzamentoExcel(
       r.valorPdfOriginal,
       r.valorExcelOrcado,
       r.diferencaPdfExcel,
+      r.sugestaoAdequacao,
+      r.valorAdicoes,
+      r.valorSupressoes,
+      r.saldoAdequacao,
+      [
+        ...r.itensAdicionadosResumo.map((x) => `+ ${x}`),
+        ...r.itensSuprimidosResumo.map((x) => `- ${x}`),
+      ].join(' | ') || '—',
       r.valorPago,
       r.saldoAPagar,
       r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida ? 'SIM' : 'NÃO',

@@ -201,22 +201,45 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
   };
 }
 
+/**
+ * Converte formatos com número à frente (ex: "1 — Mustardinha", "02 - Dois Irmãos", "3. Rio Doce")
+ * para o padrão limpo "Mustardinha Pol 1", "Dois Irmãos Pol 2", "Rio Doce Pol 3".
+ */
+export function formatarPoligonal(raw: string | undefined | null): string {
+  const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned === '-' || cleaned === '—' || cleaned === '–') {
+    return '—';
+  }
+  // Caso "1 — Mustardinha", "01 - Mustardinha", "1. Mustardinha", "1 / Mustardinha"
+  const m = cleaned.match(/^0*(\d{1,3})\s*[—–\-.:/]+\s*(.+)$/);
+  if (m) {
+    const num = Number.parseInt(m[1], 10);
+    const nome = m[2].trim();
+    if (nome.length >= 2 && Number.isFinite(num)) {
+      if (/\bpol\.?\s*\d+$/i.test(nome)) return nome;
+      return `${nome} Pol ${num}`;
+    }
+  }
+  return cleaned;
+}
+
 export function normalizarPoligonal(raw: string): string {
   if (!raw) return '—';
-  const s = raw.trim().toUpperCase();
+  const formatted = formatarPoligonal(raw);
+  const s = formatted.toUpperCase();
   if (['CABO GATO', 'PEIXINHOS', 'ABO GATO'].some((k) => s.includes(k))) {
-    return 'CABO GATO / PEIXINHOS';
+    return 'Cabo Gato / Peixinhos';
   }
   if (['DOIS IRMÃOS', 'DOIS IRMAOS'].some((k) => s.includes(k))) {
-    return 'DOIS IRMÃOS 02 / DOIS IRMÃOS';
+    return formatted;
   }
   if (s.includes('SÃO PAULO') || s.includes('SAO PAULO')) {
-    return 'JARDIM SÃO PAULO';
+    return formatted;
   }
-  if (s.includes('PRIMAVERA')) return 'PRIMAVERA 01';
-  if (s.includes('SONHO MEU')) return 'SONHO MEU';
-  if (s.includes('RIO DOCE')) return 'RIO DOCE';
-  return s.length >= 2 ? s : '—';
+  if (s.includes('PRIMAVERA')) return formatted;
+  if (s.includes('SONHO MEU')) return formatted;
+  if (s.includes('RIO DOCE')) return formatted;
+  return formatted.length >= 2 ? formatted : '—';
 }
 
 const TERMOS_INVALIDOS_SERVICO = [

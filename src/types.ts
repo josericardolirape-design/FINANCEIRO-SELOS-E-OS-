@@ -1,6 +1,7 @@
 export type AppRoute =
   | 'dashboard'
   | 'biblioteca'
+  | 'poligonais'
   | 'cruzamento'
   | 'quantitativos'
   | 'relatorios'
@@ -55,6 +56,7 @@ export interface ComplementItem extends ServiceItem {
   ambiente: string;
   motivoAdicao: string;
   incluir: boolean;
+  tipo?: 'adicao' | 'supressao';
 }
 
 export interface RoomEnvironment {
@@ -313,6 +315,15 @@ export interface WcSurveyRecord {
   updatedAt: string;
 }
 
+export interface PoligonalRecord {
+  id: string;
+  nome: string; // Ex.: "Mustardinha Pol 1"
+  fiscais: string[]; // Equipe de supervisão (2 ou mais fiscais)
+  uhsAutorizadas: number; // Quantidade de UH / selos autorizada a executar
+  observacoes?: string;
+  updatedAt: string;
+}
+
 export interface AppDatabase {
   schemaVersion: number;
   lastModified: string;
@@ -324,4 +335,5 @@ export interface AppDatabase {
   wireFormula: WireFormulaParams;
   wireMeasurements: WireMeasurement[];
   wcSurveys: WcSurveyRecord[];
+  poligonais?: PoligonalRecord[];
 }

@@ -94,13 +94,20 @@ const CODIGOS_CERAMICA_PAREDE = new Set([
   '87260', '87261', '87262', '87263', '87264', '87265', '87266', '87267', '87268', '87269', '87270',
 ]);
 
+const osNormCache = new Map<string, string>();
 function norm(s: string): string {
-  return String(s || '')
+  const raw = String(s || '');
+  const cached = osNormCache.get(raw);
+  if (cached !== undefined) return cached;
+  const res = raw
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
     .replace(/\s+/g, ' ')
     .trim();
+  if (osNormCache.size > 4000) osNormCache.clear();
+  osNormCache.set(raw, res);
+  return res;
 }
 
 function isWcContextText(ctx: string): boolean {
@@ -378,7 +385,9 @@ export function auditarCalculoItens(
     if (qtd > 0 && unit > 0) {
       const esperado = Number((qtd * unit).toFixed(2));
       const dif = Number((informado - esperado).toFixed(2));
-      if (Math.abs(dif) > 0.05) {
+      // Tolerância realista para preços SINAPI/BDI com 4 casas decimais exibidos com 2
+      const tolLinha = Math.max(0.5, Math.abs(esperado) * 0.015);
+      if (Math.abs(dif) > tolLinha) {
         errosLinha.push({
           codigoSinapi: it.codigoSinapi || '—',
           descricao: it.descricao,
@@ -396,6 +405,7 @@ export function auditarCalculoItens(
   const totalReportado = Number((totalReportadoHeader || 0).toFixed(2));
   const erroSomaHeader =
     totalReportado > 0 ? Number((somaRealItens - totalReportado).toFixed(2)) : 0;
+  const tolHeader = Math.max(1.0, Math.abs(totalReportado) * 0.005);
 
   return {
     totalItens: itens.length,
@@ -403,7 +413,7 @@ export function auditarCalculoItens(
     totalReportado,
     erroSomaHeader,
     errosLinha,
-    temErro: errosLinha.length > 0 || Math.abs(erroSomaHeader) > 0.5,
+    temErro: errosLinha.length > 0 || Math.abs(erroSomaHeader) > tolHeader,
   };
 }
 
@@ -427,25 +437,46 @@ export function compararItensPdfExcel(
   const usedExcel = new Set<number>();
   const divs: ItemDivergence[] = [];
 
-  const matchKey = (it: ServiceItem) => {
+  const buildMatchKey = (it: ServiceItem, descNorm: string) => {
     const c = String(it.codigoSinapi || '').trim().toUpperCase();
     if (c && c !== '-' && c !== '—') return `COD:${c}`;
-    return `DESC:${norm(it.descricao).slice(0, 32)}`;
+    return `DESC:${descNorm.slice(0, 32)}`;
+  };
+
+  // Pré-indexação O(I) para evitar comparação quadrática O(I²)
+  const excelNorms = excelItens.map((e) => norm(e.descricao));
+  const byKey = new Map<string, number[]>();
+  const byPrefix20 = new Map<string, number[]>();
+  for (let i = 0; i < excelItens.length; i++) {
+    const k = buildMatchKey(excelItens[i], excelNorms[i]);
+    const list = byKey.get(k);
+    if (list) list.push(i);
+    else byKey.set(k, [i]);
+
+    const p20 = excelNorms[i].slice(0, 20);
+    if (p20.length >= 10) {
+      const plist = byPrefix20.get(p20);
+      if (plist) plist.push(i);
+      else byPrefix20.set(p20, [i]);
+    }
+  }
+
+  const pickUnused = (arr: number[] | undefined): number => {
+    if (!arr) return -1;
+    for (let i = 0; i < arr.length; i++) {
+      if (!usedExcel.has(arr[i])) return arr[i];
+    }
+    return -1;
   };
 
   for (const p of pdfItens) {
-    const pk = matchKey(p);
-    let idx = excelItens.findIndex(
-      (e, i) => !usedExcel.has(i) && matchKey(e) === pk
-    );
+    const pNorm = norm(p.descricao);
+    const pk = buildMatchKey(p, pNorm);
+    let idx = pickUnused(byKey.get(pk));
     if (idx < 0) {
-      const pDesc = norm(p.descricao).slice(0, 26);
-      if (pDesc.length >= 10) {
-        idx = excelItens.findIndex(
-          (e, i) =>
-            !usedExcel.has(i) &&
-            (norm(e.descricao).includes(pDesc) || pDesc.includes(norm(e.descricao).slice(0, 20)))
-        );
+      const p20 = pNorm.slice(0, 20);
+      if (p20.length >= 10) {
+        idx = pickUnused(byPrefix20.get(p20));
       }
     }
 
@@ -471,9 +502,10 @@ export function compararItensPdfExcel(
     const dUnit = Math.abs(p.valorUnitario - e.valorUnitario);
     const dTot = Number((p.valorTotal - e.valorTotal).toFixed(2));
 
-    if (dTot !== 0 && Math.abs(dTot) > 0.1) {
+    // Ignora diferenças de centavos de arredondamento (até R$ 0,50)
+    if (Math.abs(dTot) > 0.5) {
       let tipo: ItemDivergence['tipo'] = 'total_dif';
-      if (dUnit > 0.05) tipo = 'unit_dif';
+      if (dUnit > 0.1) tipo = 'unit_dif';
       else if (dQtd > 0.02) tipo = 'qtd_dif';
       divs.push({
         codigoSinapi: p.codigoSinapi || e.codigoSinapi || '—',
@@ -490,8 +522,9 @@ export function compararItensPdfExcel(
     }
   }
 
-  excelItens.forEach((e, i) => {
-    if (usedExcel.has(i)) return;
+  for (let i = 0; i < excelItens.length; i++) {
+    if (usedExcel.has(i)) continue;
+    const e = excelItens[i];
     divs.push({
       codigoSinapi: e.codigoSinapi || '—',
       descricao: e.descricao,
@@ -504,7 +537,7 @@ export function compararItensPdfExcel(
       totalExcel: e.valorTotal,
       diferencaTotal: Number((-e.valorTotal).toFixed(2)),
     });
-  });
+  }
 
   return divs.sort((a, b) => Math.abs(b.diferencaTotal) - Math.abs(a.diferencaTotal));
 }
@@ -1153,18 +1186,19 @@ export function auditarServicosUnidade(
     };
   }
 
-  const allPdfItems = [...unit.itens, ...unit.complementos.filter((c) => c.incluir)];
-  const calculoPdf = allPdfItems.length > 0 ? auditarCalculoItens(allPdfItems, unit.valorOriginal) : null;
+  // Mantém itens do PDF puros na auditoria PDF × Excel para evitar dupla contagem com Adição/Supressão
+  const purePdfItems = unit.itens;
+  const calculoPdf = purePdfItems.length > 0 ? auditarCalculoItens(purePdfItems, unit.valorOriginal) : null;
   const calculoExcel = unit.osExcelSnapshot
     ? auditarCalculoItens(unit.osExcelSnapshot.itens, unit.osExcelSnapshot.totalReportado)
     : null;
   const divergenciasItens =
-    allPdfItems.length > 0 && unit.osExcelSnapshot && unit.osExcelSnapshot.itens.length > 0
-      ? compararItensPdfExcel(allPdfItems, unit.osExcelSnapshot.itens)
+    purePdfItems.length > 0 && unit.osExcelSnapshot && unit.osExcelSnapshot.itens.length > 0
+      ? compararItensPdfExcel(purePdfItems, unit.osExcelSnapshot.itens)
       : [];
 
   // Classificação nas categorias principais (usa PDF; se vazio, usa Excel OS snapshot)
-  const sourceItems = allPdfItems.length > 0 ? allPdfItems : unit.osExcelSnapshot?.itens || [];
+  const sourceItems = purePdfItems.length > 0 ? purePdfItems : unit.osExcelSnapshot?.itens || [];
   const map = new Map<
     OsServiceCategory,
     {

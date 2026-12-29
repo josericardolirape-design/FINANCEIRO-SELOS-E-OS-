@@ -110,6 +110,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const previewRows = rows.slice(0, 18);
 
+  const poligonalSummary = useMemo(() => {
+    const catalogMap = new Map<
+      string,
+      { fiscais: string[]; uhsAutorizadas: number }
+    >();
+    for (const p of db.poligonais || []) {
+      catalogMap.set(p.nome, { fiscais: p.fiscais, uhsAutorizadas: p.uhsAutorizadas });
+    }
+    const groups = new Map<
+      string,
+      {
+        nome: string;
+        count: number;
+        totalPos: number;
+        totalPago: number;
+        acimaTeto: number;
+        fiscais: string[];
+        autorizadas: number;
+      }
+    >();
+    for (const r of rows) {
+      const key =
+        r.poligonal && r.poligonal !== '—' ? r.poligonal : 'Sem poligonal';
+      const cat = catalogMap.get(key);
+      const cur = groups.get(key) || {
+        nome: key,
+        count: 0,
+        totalPos: 0,
+        totalPago: 0,
+        acimaTeto: 0,
+        fiscais: cat?.fiscais || [],
+        autorizadas: cat?.uhsAutorizadas || 0,
+      };
+      cur.count += 1;
+      cur.totalPos += r.valorEstimadoPosAnalise;
+      cur.totalPago += r.valorPago;
+      if (r.acimaDoTeto) cur.acimaTeto += 1;
+      groups.set(key, cur);
+    }
+    return Array.from(groups.values()).sort((a, b) =>
+      a.nome.localeCompare(b.nome, 'pt-BR')
+    );
+  }, [rows, db.poligonais]);
+
   return (
     <div className="space-y-5">
       {/* Cabeçalho direto ao ponto */}
@@ -242,6 +286,74 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Resumo por Poligonal (Coluna G do Excel + Cadastro Lateral) */}
+      {poligonalSummary.length > 0 && (
+        <section className="rounded-2xl border border-[#E8DFD3] bg-white">
+          <div className="flex flex-col gap-2 border-b border-[#E8DFD3] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-[#2D1B14]">
+                Resumo por Poligonal ({poligonalSummary.length})
+              </h2>
+              <p className="text-[11px] text-[#857065]">
+                Agrupamento obtido pela Coluna G do Excel via CPF · gerencie fiscais e UHs autorizadas na aba Poligonais.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('poligonais')}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] hover:bg-[#F3E9DC] whitespace-nowrap self-start sm:self-auto"
+            >
+              <span>Gerenciar Poligonais →</span>
+            </button>
+          </div>
+          <ScrollableTable>
+            <table className="w-full min-w-[720px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#F5ECE2] text-left font-semibold text-[#2D1B14]">
+                  <th className="px-3.5 py-2.5">Poligonal</th>
+                  <th className="px-3 py-2.5 text-center">Selos / Aut.</th>
+                  <th className="px-3 py-2.5">Supervisão</th>
+                  <th className="px-3 py-2.5 text-right">Pós-Análise</th>
+                  <th className="px-3 py-2.5 text-right">Pago</th>
+                  <th className="px-3 py-2.5 text-right">Saldo</th>
+                  <th className="px-3 py-2.5 text-center">Acima Teto</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {poligonalSummary.map((g) => (
+                  <tr key={g.nome} className="hover:bg-[#FBF4EB]">
+                    <td className="px-3.5 py-2 font-bold text-[#2D1B14] whitespace-nowrap">
+                      {g.nome}
+                    </td>
+                    <td className="px-3 py-2 text-center font-mono text-[#5E4B42] whitespace-nowrap">
+                      {g.count}
+                      {g.autorizadas > 0 ? ` / ${g.autorizadas}` : ''}
+                    </td>
+                    <td className="px-3 py-2 text-[#5E4B42] max-w-[180px] truncate">
+                      {g.fiscais.length > 0 ? g.fiscais.join(', ') : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                      {formatCurrencyBRL(g.totalPos)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[#2B7A4B] tabular-nums whitespace-nowrap">
+                      {formatCurrencyBRL(g.totalPago)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[#5E4B42] tabular-nums whitespace-nowrap">
+                      {formatCurrencyBRL(Math.max(0, g.totalPos - g.totalPago))}
+                    </td>
+                    <td className="px-3 py-2 text-center font-mono font-bold whitespace-nowrap">
+                      <span className={g.acimaTeto > 0 ? 'text-[#B91C1C]' : 'text-[#2B7A4B]'}>
+                        {g.acimaTeto}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTable>
+        </section>
+      )}
+
       {/* Tabela Direta estilo Excel (Selos empilhados um abaixo do outro) */}
       <section className="rounded-2xl border border-[#E8DFD3] bg-white">
         <div className="flex flex-col gap-2 border-b border-[#E8DFD3] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -286,88 +398,98 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ) : (
           <>
           <ScrollableTable>
-            <table className="w-full min-w-[820px] border-collapse text-xs">
+            <table className="w-full min-w-[960px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
                   <th className="px-3.5 py-2.5">Selo</th>
                   <th className="px-3 py-2.5">Beneficiário</th>
+                  <th className="px-3 py-2.5">Poligonal</th>
                   <th className="px-3 py-2.5 text-right">PDF</th>
                   <th className="px-3 py-2.5 text-right">Excel</th>
+                  <th className="px-3 py-2.5">Sugestão</th>
+                  <th className="px-3 py-2.5 text-right">Adequação</th>
                   <th className="px-3 py-2.5 text-right">Pós-Análise</th>
                   <th className="px-3 py-2.5 text-right">Pago</th>
-                  <th className="px-3 py-2.5 text-right">Saldo</th>
-                  <th className="px-3 py-2.5 text-center">Cerâm. WC</th>
                   <th className="px-3 py-2.5 text-center">Situação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE7DC]">
-                {previewRows.map((r) => {
-                  const temCer =
-                    r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida;
-                  return (
-                    <tr
-                      key={r.id}
-                      onClick={() => onNavigate('cruzamento')}
-                      className={`cursor-pointer transition-colors hover:bg-[#FBF4EB] ${
-                        r.acimaDoTeto ? 'bg-[#FDF2F2]/60' : ''
+                {previewRows.map((r) => (
+                  <tr
+                    key={r.id}
+                    onClick={() => onNavigate('cruzamento')}
+                    className={`cursor-pointer transition-colors hover:bg-[#FBF4EB] ${
+                      r.acimaDoTeto ? 'bg-[#FDF2F2]/60' : ''
+                    }`}
+                  >
+                    <td className="px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap">
+                      {formatarSeloUhCodigo(r.selo, r.uh)}
+                    </td>
+                    <td className="px-3 py-2 font-medium text-[#231611] max-w-[180px] truncate">
+                      {r.proprietario}
+                    </td>
+                    <td className="px-3 py-2 text-[#5E4B42] max-w-[140px] truncate">
+                      {r.poligonal}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                      {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                      {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
+                    </td>
+                    <td className="px-3 py-2 max-w-[155px] truncate text-[11px] font-medium text-[#5E4B42]">
+                      <span
+                        className={
+                          r.sugestaoAdequacao === 'Conforme'
+                            ? 'text-[#2B7A4B]'
+                            : 'text-[#9C2F16]'
+                        }
+                      >
+                        {r.sugestaoAdequacao}
+                      </span>
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        r.saldoAdequacao > 0
+                          ? 'text-[#2B7A4B]'
+                          : r.saldoAdequacao < 0
+                            ? 'text-[#B91C1C]'
+                            : 'text-[#C8B9AA]'
                       }`}
                     >
-                      <td className="px-3.5 py-2 font-mono font-bold text-[#2D1B14] whitespace-nowrap">
-                        {formatarSeloUhCodigo(r.selo, r.uh)}
-                      </td>
-                      <td className="px-3 py-2 font-medium text-[#231611] max-w-[200px] truncate">
-                        {r.proprietario}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
-                        {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
-                        {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
-                        {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B] whitespace-nowrap">
-                        {formatCurrencyBRL(r.valorPago)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
-                        {formatCurrencyBRL(r.saldoAPagar)}
-                      </td>
-                      <td className="px-3 py-2 text-center font-semibold whitespace-nowrap">
-                        <span
-                          className={
-                            temCer
-                              ? 'text-[#2B7A4B]'
-                              : r.audit.omissaoCeramicaWc
-                                ? 'text-[#C97A16]'
-                                : 'text-[#857065]'
-                          }
-                        >
-                          {temCer ? 'Sim' : r.audit.omissaoCeramicaWc ? 'Omitida' : 'Não'}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-center font-semibold whitespace-nowrap">
-                        <span
-                          className={
-                            r.acimaDoTeto
-                              ? 'text-[#B91C1C]'
-                              : r.audit.temAlgumErroCalculo || r.audit.eletrica.temProblema
-                                ? 'text-[#C97A16]'
-                                : 'text-[#2B7A4B]'
-                          }
-                        >
-                          {r.acimaDoTeto
-                            ? 'Acima teto'
-                            : r.audit.temAlgumErroCalculo
-                              ? 'Erro cálc.'
-                              : r.audit.eletrica.temProblema
-                                ? 'Alerta elétr.'
-                                : 'OK'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
+                      {r.valorAdicoes > 0 || r.valorSupressoes > 0
+                        ? `${r.saldoAdequacao >= 0 ? '+' : ''}${formatCurrencyBRL(
+                            r.saldoAdequacao
+                          )}`
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
+                      {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B] whitespace-nowrap">
+                      {formatCurrencyBRL(r.valorPago)}
+                    </td>
+                    <td className="px-3 py-2 text-center font-semibold whitespace-nowrap">
+                      <span
+                        className={
+                          r.acimaDoTeto
+                            ? 'text-[#B91C1C]'
+                            : r.audit.temAlgumErroCalculo || r.audit.eletrica.temProblema
+                              ? 'text-[#C97A16]'
+                              : 'text-[#2B7A4B]'
+                        }
+                      >
+                        {r.acimaDoTeto
+                          ? 'Acima teto'
+                          : r.audit.temAlgumErroCalculo
+                            ? 'Erro cálc.'
+                            : r.audit.eletrica.temProblema
+                              ? 'Alerta elétr.'
+                              : 'OK'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </ScrollableTable>

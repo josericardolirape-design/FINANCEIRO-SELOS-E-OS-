@@ -1,4 +1,4 @@
-import type { AppDatabase, WireFormulaParams } from '../types';
+import type { AppDatabase, MorarBemUnit, WireFormulaParams } from '../types';
 import { criarSinapiBancoInicial } from './sinapiDictionary';
 
 const DB_NAME = 'selos-integrado-offline-db';
@@ -43,6 +43,7 @@ export function createEmptyDatabase(): AppDatabase {
     wireFormula: { ...DEFAULT_WIRE_FORMULA },
     wireMeasurements: [],
     wcSurveys: [],
+    poligonais: [],
   };
 }
 
@@ -132,14 +133,19 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
     };
   });
 
+  const unitById = new Map<string, MorarBemUnit>();
+  const unitByNome = new Map<string, MorarBemUnit>();
+  for (const u of normalizedUnits) {
+    if (u.id && !unitById.has(u.id)) unitById.set(u.id, u);
+    const nn = normNome(u.cabecalho.proprietario);
+    if (nn.length >= 4 && !unitByNome.has(nn)) unitByNome.set(nn, u);
+  }
+
   const normalizedSurveys = surveys.map((s) => {
+    const nn = normNome(s.beneficiario);
     const linked =
-      (s.morarBemId && normalizedUnits.find((u) => u.id === s.morarBemId)) ||
-      normalizedUnits.find(
-        (u) =>
-          normNome(u.cabecalho.proprietario) === normNome(s.beneficiario) &&
-          normNome(s.beneficiario).length >= 4
-      );
+      (s.morarBemId ? unitById.get(s.morarBemId) : undefined) ||
+      (nn.length >= 4 ? unitByNome.get(nn) : undefined);
     if (!linked) return s;
     const parsed = parseFn(linked.nomeArquivoPdf);
     const seloBase =
@@ -194,6 +200,7 @@ function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDat
     },
     wireMeasurements: Array.isArray(raw.wireMeasurements) ? raw.wireMeasurements : [],
     wcSurveys,
+    poligonais: Array.isArray(raw.poligonais) ? raw.poligonais : [],
   };
 }
 

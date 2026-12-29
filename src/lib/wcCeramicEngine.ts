@@ -94,13 +94,20 @@ const CODIGOS_WC_NAO_CERAMICA: Record<string, string> = {
   '28.01.06U': 'Bacia / Vaso',
 };
 
+const wcNormCache = new Map<string, string>();
 function norm(s: string): string {
-  return String(s || '')
+  const raw = String(s || '');
+  const cached = wcNormCache.get(raw);
+  if (cached !== undefined) return cached;
+  const res = raw
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
     .replace(/\s+/g, ' ')
     .trim();
+  if (wcNormCache.size > 4000) wcNormCache.clear();
+  wcNormCache.set(raw, res);
+  return res;
 }
 
 function ehRemocaoOuDemolicao(descNorm: string): boolean {

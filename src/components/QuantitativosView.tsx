@@ -8,6 +8,7 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
+  Maximize2,
   X,
 } from 'lucide-react';
 import type {
@@ -63,12 +64,23 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   const [selectedMemoryCat, setSelectedMemoryCat] =
     useState<OsServiceCategory | null>(null);
   const [selectedCat, setSelectedCat] = useState<OsServiceCategory | 'todas'>('todas');
+  const [selectedPoligonal, setSelectedPoligonal] = useState<string>('todas');
   const [visibleCount, setVisibleCount] = useState(60);
+  const [isMatrixExpanded, setIsMatrixExpanded] = useState(false);
   const memoryRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     setVisibleCount(60);
-  }, [search, selectedCat]);
+  }, [search, selectedCat, selectedPoligonal]);
+
+  React.useEffect(() => {
+    if (!isMatrixExpanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMatrixExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMatrixExpanded]);
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
@@ -80,10 +92,26 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
     [rows]
   );
 
+  const poligonaisDisponiveis = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of compiledRows) {
+      if (r.poligonal && r.poligonal !== '—') set.add(r.poligonal);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [compiledRows]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
     return compiledRows.filter((r) => {
+      if (
+        selectedPoligonal !== 'todas' &&
+        (selectedPoligonal === '__sem__'
+          ? r.poligonal && r.poligonal !== '—'
+          : r.poligonal !== selectedPoligonal)
+      ) {
+        return false;
+      }
       if (
         selectedCat !== 'todas' &&
         !r.audit.categorias.some((c) => c.category === selectedCat)
@@ -92,12 +120,12 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
       }
       if (!q) return true;
       if (qDigits.length >= 4 && r.cpfLimpo.includes(qDigits)) return true;
-      return [r.selo, r.uh, r.proprietario, r.cpf, r.municipio]
+      return [r.selo, r.uh, r.proprietario, r.cpf, r.municipio, r.poligonal]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [compiledRows, selectedCat, search]);
+  }, [compiledRows, selectedCat, selectedPoligonal, search]);
 
   const columnTotals = useMemo(() => {
     const totals = new Map<OsServiceCategory, number>();
@@ -149,6 +177,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
 
     const wb = XLSX.utils.book_new();
     const header = [
+      'POLIGONAL',
       'SELO',
       'UH',
       'CPF',
@@ -160,6 +189,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
       const m = new Map(r.audit.categorias.map((c) => [c.category, c.totalValor]));
       const tot = r.audit.categorias.reduce((a, c) => a + c.totalValor, 0);
       return [
+        r.poligonal,
         r.selo,
         r.uh,
         r.cpf,
@@ -169,6 +199,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
       ];
     });
     const footer = [
+      '',
       'TOTAL GERAL',
       '',
       '',
@@ -250,6 +281,20 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                 />
               </div>
               <select
+                value={selectedPoligonal}
+                onChange={(e) => setSelectedPoligonal(e.target.value)}
+                aria-label="Filtrar por poligonal"
+                className="min-h-[38px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
+              >
+                <option value="todas">Todas as poligonais ({poligonaisDisponiveis.length})</option>
+                {poligonaisDisponiveis.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+                <option value="__sem__">Sem poligonal</option>
+              </select>
+              <select
                 value={selectedCat}
                 onChange={(e) =>
                   setSelectedCat(e.target.value as OsServiceCategory | 'todas')
@@ -266,10 +311,18 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="font-mono text-xs font-bold text-[#2D1B14] tabular-nums hidden md:inline">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="font-mono text-xs font-bold text-[#2D1B14] tabular-nums hidden md:inline mr-1">
                 Total: {formatCurrencyBRL(columnTotals.grand)}
               </span>
+              <button
+                type="button"
+                onClick={() => setIsMatrixExpanded(true)}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D8CBB9] bg-[#FCF9F4] px-3.5 text-xs font-bold text-[#2D1B14] hover:bg-[#F3E9DC] whitespace-nowrap"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-[#D94826]" />
+                <span>Ampliar quadro</span>
+              </button>
               <button
                 type="button"
                 onClick={handleExport}
@@ -613,6 +666,278 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           onUpdateUnits={onUpdateUnits}
           onToast={onToast}
         />
+      )}
+
+      {/* Pop-up grande ampliado da Matriz por Selo com X e indicação clara de fechamento */}
+      {isMatrixExpanded && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1D120D]/60 p-2 sm:p-4 backdrop-blur-[2px]"
+          onClick={() => setIsMatrixExpanded(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Matriz de Atividades por Selo ampliada"
+        >
+          <div
+            className="flex h-[94vh] w-[97vw] max-w-[1600px] flex-col overflow-hidden rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Topo do pop-up com busca, filtro, exportação e botão X bem visível */}
+            <header className="flex flex-col gap-3 border-b border-[#E8DFD3] bg-white px-4 py-3.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#D94826]">
+                  Visualização ampliada · {filteredRows.length} selo(s)
+                </p>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#2D1B14]">
+                  Matriz de Atividades por Selo
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-56">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#857065]" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar selo, CPF ou nome..."
+                    className="min-h-[36px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] pl-8 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={selectedPoligonal}
+                  onChange={(e) => setSelectedPoligonal(e.target.value)}
+                  aria-label="Filtrar por poligonal no pop-up"
+                  className="min-h-[36px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
+                >
+                  <option value="todas">Todas poligonais</option>
+                  {poligonaisDisponiveis.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                  <option value="__sem__">Sem poligonal</option>
+                </select>
+                <select
+                  value={selectedCat}
+                  onChange={(e) =>
+                    setSelectedCat(e.target.value as OsServiceCategory | 'todas')
+                  }
+                  aria-label="Filtrar por atividade no pop-up"
+                  className="min-h-[36px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
+                >
+                  <option value="todas">Todas as atividades</option>
+                  {ORDERED_CATEGORIES.map((k) => (
+                    <option key={k} value={k}>
+                      {OS_SERVICE_META[k].label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#BCE2C8] bg-[#EDF7F0] px-3 text-xs font-bold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>XLSX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMatrixExpanded(false)}
+                  aria-label="Fechar quadro ampliado"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-3.5 text-xs font-bold text-white hover:bg-[#D94826] transition-colors whitespace-nowrap"
+                >
+                  <X className="h-4 w-4" />
+                  <span>Fechar</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Tabela ampla com cabeçalho e primeiras colunas fixos */}
+            <div className="flex-1 overflow-auto bg-white">
+              <table className="w-full min-w-[1260px] border-collapse text-[13px]">
+                <thead className="sticky top-0 z-20">
+                  <tr className="bg-[#2D1B14] text-left text-xs font-semibold text-[#F7F1E8]">
+                    <th className="sticky left-0 z-30 bg-[#2D1B14] px-4 py-3.5 border-r border-white/10 whitespace-nowrap">
+                      Selo / CPF
+                    </th>
+                    <th className="sticky left-[120px] z-30 bg-[#2D1B14] px-4 py-3.5 border-r border-white/10 min-w-[220px]">
+                      Beneficiário
+                    </th>
+                    {ORDERED_CATEGORIES.map((k) => (
+                      <th
+                        key={k}
+                        className="px-3.5 py-3.5 text-right whitespace-nowrap border-r border-white/10"
+                      >
+                        {OS_SERVICE_META[k].shortLabel}
+                      </th>
+                    ))}
+                    <th className="px-4 py-3.5 text-right whitespace-nowrap bg-[#3F261C]">
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE7DC]">
+                  {filteredRows.map((r, idx) => {
+                    const catMap = new Map(
+                      r.audit.categorias.map((c) => [c.category, c])
+                    );
+                    const tot = r.audit.categorias.reduce(
+                      (a, c) => a + c.totalValor,
+                      0
+                    );
+                    const isExp = expandedId === r.id;
+                    const rowBg = isExp
+                      ? 'bg-[#FBF0E4]'
+                      : idx % 2 === 1
+                        ? 'bg-[#FCF9F4]'
+                        : 'bg-white';
+                    return (
+                      <tr
+                        key={`modal-${r.id}`}
+                        onClick={() => handleSelectRow(r.id)}
+                        className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
+                      >
+                        <td
+                          className={`sticky left-0 z-10 w-[120px] min-w-[120px] border-r border-[#EFE7DC] px-4 py-3 whitespace-nowrap ${
+                            isExp ? 'border-l-4 border-l-[#D94826]' : ''
+                          } ${rowBg}`}
+                        >
+                          <p className="font-mono text-[13px] font-bold text-[#2D1B14]">
+                            {formatarSeloUhCodigo(r.selo, r.uh)}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#857065]">
+                            {r.cpf}
+                          </p>
+                        </td>
+                        <td
+                          className={`sticky left-[120px] z-10 border-r border-[#EFE7DC] px-4 py-3 font-medium text-[#231611] min-w-[220px] max-w-[260px] truncate ${rowBg}`}
+                        >
+                          {r.proprietario}
+                        </td>
+                        {ORDERED_CATEGORIES.map((k) => {
+                          const v = catMap.get(k)?.totalValor || 0;
+                          const isCellActive = isExp && selectedMemoryCat === k;
+                          return (
+                            <td
+                              key={k}
+                              onClick={(e) => {
+                                if (v > 0) {
+                                  e.stopPropagation();
+                                  handleSelectRow(r.id, k);
+                                }
+                              }}
+                              className={`border-r border-[#EFE7DC] px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap ${
+                                v > 0
+                                  ? isCellActive
+                                    ? 'bg-[#D94826] font-bold text-white'
+                                    : 'text-[#231611] hover:bg-[#F7DFD2] hover:underline'
+                                  : 'text-[#C8B9AA]'
+                              }`}
+                            >
+                              {v > 0 ? formatCurrencyBRL(v) : '—'}
+                            </td>
+                          );
+                        })}
+                        <td className="bg-[#FAF2E8] px-4 py-3 text-right font-mono font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                          {formatCurrencyBRL(tot)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot className="sticky bottom-0 z-20">
+                  <tr className="border-t-2 border-[#2D1B14] bg-[#F5ECE2] font-mono text-xs font-bold text-[#2D1B14]">
+                    <td className="sticky left-0 z-30 bg-[#F5ECE2] px-4 py-3.5 border-r border-[#E8DFD3] whitespace-nowrap">
+                      TOTAL GERAL
+                    </td>
+                    <td className="sticky left-[120px] z-30 bg-[#F5ECE2] px-4 py-3.5 font-sans border-r border-[#E8DFD3]">
+                      {filteredRows.length} selo(s)
+                    </td>
+                    {ORDERED_CATEGORIES.map((k) => (
+                      <td
+                        key={k}
+                        className="px-3.5 py-3.5 text-right tabular-nums whitespace-nowrap border-r border-[#E8DFD3]"
+                      >
+                        {formatCurrencyBRL(columnTotals.totals.get(k) || 0)}
+                      </td>
+                    ))}
+                    <td className="bg-[#EADCCB] px-4 py-3.5 text-right tabular-nums whitespace-nowrap text-[#2D1B14]">
+                      {formatCurrencyBRL(columnTotals.grand)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* Painel inferior opcional quando clicar numa célula/linha dentro do pop-up */}
+            {selectedRow && selectedMemoryCat && (() => {
+              const activeCat = selectedRow.audit.categorias.find(
+                (c) => c.category === selectedMemoryCat
+              );
+              if (!activeCat) return null;
+              return (
+                <div className="max-h-56 overflow-y-auto border-t-2 border-[#D94826]/40 bg-[#FFFBF5] px-5 py-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#2D1B14]">
+                      {formatarSeloUhCodigo(selectedRow.selo, selectedRow.uh)} ·{' '}
+                      {activeCat.label} ({activeCat.itens.length} itens ·{' '}
+                      <span className="font-mono text-[#D94826]">
+                        {formatCurrencyBRL(activeCat.totalValor)}
+                      </span>)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemoryCat(null)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E0D3C3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5E4B42] hover:bg-[#F5ECE2]"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>Ocultar itens</span>
+                    </button>
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {activeCat.itens.map((it, i) => (
+                      <div
+                        key={`mitem-${i}`}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-[#E8DFD3] bg-white px-3 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-[#231611]">
+                            {it.descricao}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#857065]">
+                            {it.codigoSinapi || '—'} · {it.quantidade} {it.unidade}
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold text-[#2D1B14] whitespace-nowrap">
+                          {formatCurrencyBRL(it.valorTotal)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Rodapé com dica clara de saída */}
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E8DFD3] bg-[#FCF9F4] px-5 py-2.5 text-xs text-[#5E4B42]">
+              <span>
+                Clique em qualquer valor para ver os itens · Pressione{' '}
+                <kbd className="rounded border border-[#D8CBB9] bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2D1B14]">
+                  ESC
+                </kbd>{' '}
+                ou clique fora para fechar
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMatrixExpanded(false)}
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1 font-bold text-[#D94826] hover:bg-[#FDF0EC]"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Fechar janela</span>
+              </button>
+            </footer>
+          </div>
+        </div>
       )}
     </div>
   );

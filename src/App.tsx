@@ -10,12 +10,14 @@ import {
   Info,
   X,
   GitCompareArrows,
+  MapPin,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AppDatabase,
   AppRoute,
   MorarBemUnit,
+  PoligonalRecord,
   SelosRecord,
   SinapiPriceEntry,
   WcSurveyRecord,
@@ -53,6 +55,7 @@ import {
 } from './components/QuantitativosView';
 import { ReportsView } from './components/ReportsView';
 import { SyncView } from './components/SyncView';
+import { PoligonaisView } from './components/PoligonaisView';
 import {
   OfflineIndicator,
   PWAInstallButton,
@@ -66,6 +69,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Visão Geral', shortLabel: 'Início', icon: LayoutDashboard },
   { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
+  { id: 'poligonais', label: 'Poligonais', shortLabel: 'Polig.', icon: MapPin },
   { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
   { id: 'quantitativos', label: 'Quantitativos', shortLabel: 'Serviços', icon: Layers },
   { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: Table2 },
@@ -75,6 +79,7 @@ const NAV_ITEMS: Array<{
 const ROUTE_TITLES: Record<AppRoute, string> = {
   dashboard: 'Análise Serviços OS e Adequação Financeira',
   biblioteca: 'Biblioteca de Arquivos & Laudos',
+  poligonais: 'Cadastro de Poligonais & Equipe',
   cruzamento: 'Auditoria OS & Adequação Financeira',
   quantitativos: 'Quantitativos de Serviços',
   relatorios: 'Relatórios Comparativos',
@@ -759,6 +764,15 @@ export default function App() {
                 }}
                 onLinkToSelos={handleLinkUnitToSelos}
                 onGoToAudit={() => setRoute('cruzamento')}
+                onToast={showToast}
+              />
+            )}
+            {route === 'poligonais' && (
+              <PoligonaisView
+                db={db}
+                onChangePoligonais={(poligonais: PoligonalRecord[]) =>
+                  updateDb({ poligonais })
+                }
                 onToast={showToast}
               />
             )}

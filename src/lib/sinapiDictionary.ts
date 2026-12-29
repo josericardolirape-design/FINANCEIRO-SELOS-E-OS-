@@ -542,6 +542,11 @@ export function resolverSeloPorCpf(
  * os preços unitários definidos para AQUELE Selo têm prioridade absoluta
  * sobre a tabela de referência global, mesmo quando a descrição é idêntica.
  */
+const sinapiMergeCache = new WeakMap<
+  Record<string, SinapiPriceEntry>,
+  WeakMap<Record<string, SinapiPriceEntry>, Record<string, SinapiPriceEntry>>
+>();
+
 export function obterBancoSinapiPorSelo(
   sinapiPorSelo: Record<string, Record<string, SinapiPriceEntry>> | undefined,
   sinapiGlobal: Record<string, SinapiPriceEntry>,
@@ -552,10 +557,19 @@ export function obterBancoSinapiPorSelo(
   if (!bucket || Object.keys(bucket).length === 0) {
     return sinapiGlobal;
   }
-  return {
+  let inner = sinapiMergeCache.get(sinapiGlobal);
+  if (!inner) {
+    inner = new WeakMap();
+    sinapiMergeCache.set(sinapiGlobal, inner);
+  }
+  const cached = inner.get(bucket);
+  if (cached) return cached;
+  const merged = {
     ...sinapiGlobal,
     ...bucket,
   };
+  inner.set(bucket, merged);
+  return merged;
 }
 
 /**

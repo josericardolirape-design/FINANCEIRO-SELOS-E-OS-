@@ -19,14 +19,18 @@ import {
   FileWarning,
   Check,
   X,
+  MapPin,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import type {
   AppDatabase,
+  ComplementItem,
   MorarBemUnit,
   SelosRecord,
   SinapiPriceEntry,
 } from '../types';
-import { formatCurrencyBRL } from '../lib/db';
+import { formatCurrencyBRL, uid } from '../lib/db';
 import {
   exportarCruzamentoExcel,
   gerarCruzamentoCompleto,
@@ -40,6 +44,7 @@ import {
 } from '../lib/osAuditEngine';
 import { mesclarPrecosNoBancoPorSelo } from '../lib/sinapiDictionary';
 import { ScrollableTable } from './ScrollableTable';
+import { AdequacaoDrawer } from './AdequacaoDrawer';
 
 interface ReconciliationViewProps {
   db: AppDatabase;
@@ -63,6 +68,7 @@ type FilterMode =
   | 'omissao_wc'
   | 'divergencia'
   | 'pagos'
+  | 'com_adequacao'
   | 'acima_teto'
   | 'com_ceramica'
   | 'sem_ceramica'
@@ -143,29 +149,62 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   }, [db.tetoPrograma]);
 
   const [filter, setFilter] = useState<FilterMode>('todos');
+  const [selectedPoligonal, setSelectedPoligonal] = useState<string>('todas');
+  const [groupByPoligonal, setGroupByPoligonal] = useState<boolean>(false);
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [adequacaoRowId, setAdequacaoRowId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(60);
   const memoryRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     setVisibleCount(60);
-  }, [search, filter]);
+  }, [search, filter, selectedPoligonal, groupByPoligonal]);
 
   const { rows, summary } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
     [db]
   );
 
+  const poligonalCatalogMap = useMemo(() => {
+    const map = new Map<string, { fiscais: string[]; uhsAutorizadas: number }>();
+    for (const p of db.poligonais || []) {
+      map.set(p.nome, { fiscais: p.fiscais, uhsAutorizadas: p.uhsAutorizadas });
+    }
+    return map;
+  }, [db.poligonais]);
+
+  const poligonaisDisponiveis = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of rows) {
+      if (r.poligonal && r.poligonal !== '—') set.add(r.poligonal);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [rows]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
     return rows.filter((r) => {
+      if (
+        selectedPoligonal !== 'todas' &&
+        (selectedPoligonal === '__sem__'
+          ? r.poligonal && r.poligonal !== '—'
+          : r.poligonal !== selectedPoligonal)
+      ) {
+        return false;
+      }
       if (filter === 'erro_calculo' && !r.audit.temAlgumErroCalculo) return false;
       if (filter === 'erro_eletrica' && !r.audit.eletrica.temProblema) return false;
       if (filter === 'omissao_wc' && !r.audit.omissaoCeramicaWc) return false;
       if (filter === 'divergencia' && r.status !== 'divergencia') return false;
       if (filter === 'pagos' && r.valorPago <= 0) return false;
+      if (
+        filter === 'com_adequacao' &&
+        !(r.valorAdicoes > 0 || r.valorSupressoes > 0)
+      ) {
+        return false;
+      }
       if (filter === 'acima_teto' && !r.acimaDoTeto) return false;
       if (
         filter === 'com_ceramica' &&
@@ -190,7 +229,8 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         r.proprietario,
         r.cpf,
         r.municipio,
-        r.nucleo,
+        r.poligonal,
+        r.sugestaoAdequacao,
         r.wcStatusLabel,
         r.ceramicaWc.situacaoResumo,
         ...r.ceramicaWc.outrosServicosTags,
@@ -199,7 +239,12 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         .toLowerCase()
         .includes(q);
     });
-  }, [rows, filter, search]);
+  }, [rows, filter, selectedPoligonal, search]);
+
+  const activeAdequacaoRow = useMemo(
+    () => (adequacaoRowId ? rows.find((r) => r.id === adequacaoRowId) ?? null : null),
+    [adequacaoRowId, rows]
+  );
 
   const handleImportOsExcelFolder = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -227,27 +272,15 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           if (Math.abs(snapshot.erroSoma) > 0.5) errosCalc += 1;
           if (wcAnalysis.temCeramicaWc) comCeramica += 1;
 
-          // Associação prioritária por CPF
-          const idx = nextUnits.findIndex((u) => {
-            if (
-              snapshot.cpfLimpo &&
-              u.cabecalho.cpfLimpo &&
-              u.cabecalho.cpfLimpo === snapshot.cpfLimpo
-            ) {
-              return true;
-            }
-            if (snapshot.seloUh) {
-              const uSelo = formatarSeloUhCodigo(
-                u.cabecalho.selo || u.cabecalho.quadra,
-                u.cabecalho.unidadeHabitacional,
-                u.nomeArquivoPdf
-              );
-              if (uSelo.toUpperCase() === snapshot.seloUh.toUpperCase()) {
-                return true;
-              }
-            }
-            return false;
-          });
+          // Associação estrita por CPF (11 dígitos) para evitar colisão entre selos
+          const snapCpf = String(snapshot.cpfLimpo || '').replace(/\D/g, '');
+          const idx =
+            snapCpf.length === 11
+              ? nextUnits.findIndex(
+                  (u) =>
+                    String(u.cabecalho.cpfLimpo || '').replace(/\D/g, '') === snapCpf
+                )
+              : -1;
 
           if (idx >= 0) {
             const target = nextUnits[idx];
@@ -319,6 +352,62 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
       `Valor pago de ${formatarSeloUhCodigo(row.selo, row.uh)} atualizado para ${formatCurrencyBRL(nextVal)}.`,
       'ok'
     );
+  };
+
+  const handleSaveComplementos = (
+    row: ReconciliationRow,
+    nextComplementos: ComplementItem[]
+  ) => {
+    if (!onUpdateUnits) return;
+    const now = new Date().toISOString();
+    if (row.morarBemUnit) {
+      const nextUnits = db.morarBemUnits.map((u) =>
+        u.id === row.morarBemUnit!.id
+          ? {
+              ...u,
+              complementos: nextComplementos,
+              updatedAt: now,
+            }
+          : u
+      );
+      onUpdateUnits(nextUnits);
+      return;
+    }
+    // Permite lançar Adição/Supressão mesmo em selos vindos apenas do Excel
+    const shell: MorarBemUnit = {
+      id: uid(),
+      cabecalho: {
+        selo: row.selo,
+        poligonal: row.poligonal,
+        setor: '',
+        quadra: row.selo,
+        unidadeHabitacional: row.uh,
+        proprietario: row.proprietario,
+        cpf: row.cpf,
+        cpfLimpo: row.cpfLimpo,
+        rg: '',
+        telefone: '',
+        bairro: '',
+        cidade: row.municipio,
+        estado: 'PE',
+        endereco: '',
+        cep: '',
+        diagnosticoInicial: '',
+        diagnosticoWc: 'existente_sem_reforma',
+        valorTotalLaudo: row.valorExcelOrcado,
+        auditoriaReconciliacao: 'Criado para Adição/Supressão',
+      },
+      itens: [],
+      complementos: nextComplementos,
+      ambientes: [],
+      limiteOrcamento: db.tetoPrograma || 16200,
+      valorOriginal: row.valorExcelOrcado,
+      saldoInicial: Math.max(0, (db.tetoPrograma || 16200) - row.valorExcelOrcado),
+      valorPago: row.valorPago,
+      createdAt: now,
+      updatedAt: now,
+    };
+    onUpdateUnits([...db.morarBemUnits, shell]);
   };
 
   const parseTeto = (raw: string): number => {
@@ -560,21 +649,54 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
       </div>
 
-      {/* Busca e Filtros Enxutos */}
+      {/* Busca, Poligonal e Filtros Enxutos */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#857065]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar CPF, selo, UH ou beneficiário..."
-              className="min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] pl-9 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
-            />
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#857065]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar CPF, selo, poligonal ou nome..."
+                className="min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] pl-9 pr-3 text-xs text-[#231611] focus:border-[#D94826] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={selectedPoligonal}
+              onChange={(e) => setSelectedPoligonal(e.target.value)}
+              aria-label="Filtrar por poligonal"
+              className="min-h-[38px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
+            >
+              <option value="todas">
+                Todas as poligonais ({poligonaisDisponiveis.length})
+              </option>
+              {poligonaisDisponiveis.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+              <option value="__sem__">Sem poligonal</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setGroupByPoligonal((g) => !g)}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                groupByPoligonal
+                  ? 'bg-[#2D1B14] text-white'
+                  : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#2D1B14] hover:bg-[#F3E9DC]'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>Agrupar por Poligonal</span>
+            </button>
           </div>
+
           <p className="text-[11px] text-[#857065]">
-            Edite <strong className="text-[#2D1B14]">Pago</strong> direto na célula · clique na linha para ver a memória.
+            Use <strong className="text-[#2D1B14]">+ / -</strong> para lançar adição ou supressão · edite <strong className="text-[#2D1B14]">Pago</strong> na célula.
           </p>
         </div>
 
@@ -583,6 +705,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             [
               ['todos', `Todos (${rows.length})`],
               ['acima_teto', `Acima Teto (${summary.acimaTetoCount})`],
+              ['com_adequacao', `Adequados (${summary.comAdequacaoCount})`],
               ['erro_eletrica', `Elétrica (${summary.comErroEletricaCount})`],
               ['omissao_wc', `Omissão WC (${summary.omissaoCeramicaWcCount})`],
               ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
@@ -622,148 +745,280 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         <div className="space-y-4">
           <div className="rounded-2xl border border-[#E8DFD3] bg-white">
             <ScrollableTable>
-              <table className="w-full min-w-[1080px] border-collapse text-xs">
+              <table className="w-full min-w-[1280px] border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
                     <th className="sticky left-0 z-10 bg-[#2D1B14] border-r border-white/10 px-3.5 py-3">
                       Selo / CPF
                     </th>
                     <th className="border-r border-white/10 px-3 py-3">Beneficiário</th>
-                    <th className="border-r border-white/10 px-3 py-3 whitespace-nowrap">Cerâm. WC</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">PDF</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Excel</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Dif.</th>
-                    <th className="border-r border-white/10 px-3 py-3 text-right bg-[#3F261C]">
+                    <th className="border-r border-white/10 px-3 py-3">Sugestão</th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap">
+                      Adequação
+                    </th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right bg-[#3F261C] whitespace-nowrap">
                       Pós-Análise
                     </th>
                     <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap">
                       Pago
                     </th>
-                    <th className="border-r border-white/10 px-3 py-3 text-right">Saldo</th>
-                    <th className="border-r border-white/10 px-3 py-3 text-center">Teto</th>
+                    <th className="border-r border-white/10 px-3 py-3">Adic. / Sup.</th>
                     <th className="border-r border-white/10 px-3 py-3 text-center">Status</th>
+                    <th className="border-r border-white/10 px-2.5 py-3 text-center whitespace-nowrap">
+                      + / -
+                    </th>
                     <th className="px-2 py-3 w-10 text-center">Mem.</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFE7DC]">
-                  {filteredRows.slice(0, visibleCount).map((r, idx) => {
-                    const badge = statusLabel(r);
-                    const risk = riskBadge(r.riscoEstouro);
-                    const isOpen = expandedId === r.id;
-                    const temCer =
-                      r.ceramicaWc.ceramicaWcFinal || r.audit.ceramicaWcInferida;
-                    const rowBg = isOpen
-                      ? 'bg-[#FBF0E4]'
-                      : r.acimaDoTeto
-                        ? 'bg-[#FDF2F2]/70'
-                        : idx % 2 === 1
-                          ? 'bg-[#FCF9F4]'
-                          : 'bg-white';
-                    return (
-                      <tr
-                        key={r.id}
-                        onClick={() => {
-                          const next = isOpen ? null : r.id;
-                          setExpandedId(next);
-                          if (next) {
-                            window.setTimeout(() => {
-                              memoryRef.current?.scrollIntoView({
-                                behavior: 'smooth',
-                                block: 'nearest',
-                              });
-                            }, 60);
-                          }
-                        }}
-                        className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
-                      >
-                        <td
-                          className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 whitespace-nowrap ${
-                            isOpen ? 'border-l-4 border-l-[#D94826]' : ''
-                          } ${rowBg}`}
-                        >
-                          <div className="font-mono font-bold text-[#2D1B14]">
-                            {formatarSeloUhCodigo(r.selo, r.uh)}
-                          </div>
-                          <div className="font-mono text-[10px] text-[#857065]">
-                            {r.cpf}
-                          </div>
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-[#231611] max-w-[185px]">
-                          <div className="truncate font-medium">{r.proprietario}</div>
-                          {r.audit.temAlgumErroCalculo && (
-                            <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#B91C1C]">
-                              <Calculator className="h-3 w-3" />
-                              Erro cálculo
-                            </span>
-                          )}
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 whitespace-nowrap font-semibold">
-                          <span
-                            className={
-                              temCer
-                                ? 'text-[#2B7A4B]'
-                                : r.audit.omissaoCeramicaWc
-                                  ? 'text-[#C97A16]'
-                                  : 'text-[#857065]'
-                            }
+                  {(() => {
+                    const baseSlice = filteredRows.slice(0, visibleCount);
+                    const displayItems: Array<
+                      | { kind: 'group'; label: string; count: number; totalPos: number; totalPago: number; fiscais: string[]; autorizadas: number }
+                      | { kind: 'row'; r: ReconciliationRow; idx: number }
+                    > = [];
+
+                    if (groupByPoligonal) {
+                      const grouped = new Map<string, ReconciliationRow[]>();
+                      for (const r of baseSlice) {
+                        const key =
+                          r.poligonal && r.poligonal !== '—'
+                            ? r.poligonal
+                            : 'Sem poligonal';
+                        const list = grouped.get(key);
+                        if (list) list.push(r);
+                        else grouped.set(key, [r]);
+                      }
+                      const sortedKeys = Array.from(grouped.keys()).sort((a, b) =>
+                        a.localeCompare(b, 'pt-BR')
+                      );
+                      let runningIdx = 0;
+                      for (const key of sortedKeys) {
+                        const list = grouped.get(key)!;
+                        const cat = poligonalCatalogMap.get(key);
+                        displayItems.push({
+                          kind: 'group',
+                          label: key,
+                          count: list.length,
+                          totalPos: list.reduce((a, x) => a + x.valorEstimadoPosAnalise, 0),
+                          totalPago: list.reduce((a, x) => a + x.valorPago, 0),
+                          fiscais: cat?.fiscais || [],
+                          autorizadas: cat?.uhsAutorizadas || 0,
+                        });
+                        for (const r of list) {
+                          displayItems.push({ kind: 'row', r, idx: runningIdx++ });
+                        }
+                      }
+                    } else {
+                      baseSlice.forEach((r, idx) =>
+                        displayItems.push({ kind: 'row', r, idx })
+                      );
+                    }
+
+                    return displayItems.map((entry) => {
+                      if (entry.kind === 'group') {
+                        return (
+                          <tr
+                            key={`grp-${entry.label}`}
+                            className="bg-[#EFE4D6] text-[#2D1B14]"
                           >
-                            {temCer
-                              ? `Sim${r.audit.ceramicaWcConfiancaPct > 0 ? ` (${r.audit.ceramicaWcConfiancaPct}%)` : ''}`
-                              : r.audit.omissaoCeramicaWc
-                                ? 'Omitida'
-                                : 'Não'}
-                          </span>
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
-                          {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
-                          {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
-                        </td>
-                        <td
-                          className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
-                            !r.hasPdf || !r.hasExcel
-                              ? 'text-[#C8B9AA]'
-                              : Math.abs(r.diferencaPdfExcel) <= 0.5
+                            <td colSpan={13} className="px-3.5 py-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex items-center gap-1 font-extrabold">
+                                    <MapPin className="h-3.5 w-3.5 text-[#D94826]" />
+                                    {entry.label}
+                                  </span>
+                                  <span className="font-mono text-[11px] font-semibold text-[#5E4B42]">
+                                    {entry.count} selo(s)
+                                    {entry.autorizadas > 0
+                                      ? ` / ${entry.autorizadas} aut.`
+                                      : ''}
+                                  </span>
+                                  {entry.fiscais.length > 0 && (
+                                    <span className="text-[11px] text-[#5E4B42]">
+                                      · Supervisão: {entry.fiscais.join(', ')}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-mono text-[11px] font-bold tabular-nums">
+                                  Pós: {formatCurrencyBRL(entry.totalPos)} · Pago:{' '}
+                                  <span className="text-[#2B7A4B]">
+                                    {formatCurrencyBRL(entry.totalPago)}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      const { r, idx } = entry;
+                      const badge = statusLabel(r);
+                      const risk = riskBadge(r.riscoEstouro);
+                      const isOpen = expandedId === r.id;
+                      const rowBg = isOpen
+                        ? 'bg-[#FBF0E4]'
+                        : r.acimaDoTeto
+                          ? 'bg-[#FDF2F2]/70'
+                          : idx % 2 === 1
+                            ? 'bg-[#FCF9F4]'
+                            : 'bg-white';
+                      const servResumo = [
+                        ...r.itensAdicionadosResumo.map((x) => `+ ${x}`),
+                        ...r.itensSuprimidosResumo.map((x) => `- ${x}`),
+                      ];
+
+                      return (
+                        <tr
+                          key={r.id}
+                          onClick={() => {
+                            const next = isOpen ? null : r.id;
+                            setExpandedId(next);
+                            if (next) {
+                              window.setTimeout(() => {
+                                memoryRef.current?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'nearest',
+                                });
+                              }, 60);
+                            }
+                          }}
+                          className={`cursor-pointer transition-colors hover:bg-[#FBF0E4] ${rowBg}`}
+                        >
+                          <td
+                            className={`sticky left-0 z-10 border-r border-[#EFE7DC] px-3.5 py-2 whitespace-nowrap ${
+                              isOpen ? 'border-l-4 border-l-[#D94826]' : ''
+                            } ${rowBg}`}
+                          >
+                            <div className="font-mono font-bold text-[#2D1B14]">
+                              {formatarSeloUhCodigo(r.selo, r.uh)}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#857065]">
+                              {r.cpf}
+                            </div>
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 text-[#231611] max-w-[180px]">
+                            <div className="truncate font-medium">{r.proprietario}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#857065]">
+                              {r.poligonal !== '—' && (
+                                <span className="truncate">{r.poligonal}</span>
+                              )}
+                              {r.audit.temAlgumErroCalculo && (
+                                <span className="inline-flex items-center gap-0.5 font-bold text-[#B91C1C]">
+                                  <Calculator className="h-2.5 w-2.5" />
+                                  Erro cálc.
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                            {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
+                            {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
+                          </td>
+                          <td
+                            className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                              !r.hasPdf || !r.hasExcel
+                                ? 'text-[#C8B9AA]'
+                                : Math.abs(r.diferencaPdfExcel) <= 1.0
+                                  ? 'text-[#2B7A4B]'
+                                  : 'text-[#C97A16]'
+                            }`}
+                          >
+                            {r.hasPdf && r.hasExcel
+                              ? formatCurrencyBRL(r.diferencaPdfExcel)
+                              : '—'}
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 max-w-[175px]">
+                            <span
+                              className={`block truncate text-[11px] font-medium ${
+                                r.sugestaoAdequacao === 'Conforme'
+                                  ? 'text-[#2B7A4B]'
+                                  : 'text-[#9C2F16]'
+                              }`}
+                              title={r.sugestaoAdequacao}
+                            >
+                              {r.sugestaoAdequacao}
+                            </span>
+                          </td>
+                          <td
+                            className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                              r.saldoAdequacao > 0
                                 ? 'text-[#2B7A4B]'
-                                : 'text-[#C97A16]'
-                          }`}
-                        >
-                          {r.hasPdf && r.hasExcel
-                            ? formatCurrencyBRL(r.diferencaPdfExcel)
-                            : '—'}
-                        </td>
-                        <td className="border-r border-[#EFE7DC] bg-[#FAF2E8] px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
-                          {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
-                        </td>
-                        <td
-                          className="border-r border-[#EFE7DC] px-3 py-2 text-right whitespace-nowrap"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <InlinePaidInput
-                            value={r.valorPago}
-                            onCommit={(nextVal) => handleValorPagoChange(r, nextVal)}
-                          />
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums text-[#5E4B42] whitespace-nowrap">
-                          {formatCurrencyBRL(r.saldoAPagar)}
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-center font-bold whitespace-nowrap">
-                          <span className={risk.cls}>{risk.text}</span>
-                        </td>
-                        <td className="border-r border-[#EFE7DC] px-3 py-2 text-center font-bold whitespace-nowrap">
-                          <span className={badge.cls}>{badge.text}</span>
-                        </td>
-                        <td className="px-2 py-2 text-center text-[#857065]">
-                          {isOpen ? (
-                            <ChevronUp className="mx-auto h-4 w-4 text-[#D94826]" />
-                          ) : (
-                            <ChevronDown className="mx-auto h-4 w-4" />
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                                : r.saldoAdequacao < 0
+                                  ? 'text-[#B91C1C]'
+                                  : 'text-[#C8B9AA]'
+                            }`}
+                          >
+                            {r.valorAdicoes > 0 || r.valorSupressoes > 0
+                              ? `${r.saldoAdequacao >= 0 ? '+' : ''}${formatCurrencyBRL(
+                                  r.saldoAdequacao
+                                )}`
+                              : '—'}
+                          </td>
+                          <td className="border-r border-[#EFE7DC] bg-[#FAF2E8] px-3 py-2 text-right font-mono font-bold tabular-nums text-[#2D1B14] whitespace-nowrap">
+                            <div>{formatCurrencyBRL(r.valorEstimadoPosAnalise)}</div>
+                            <div className={`text-[10px] font-semibold ${risk.cls}`}>
+                              {risk.text}
+                            </div>
+                          </td>
+                          <td
+                            className="border-r border-[#EFE7DC] px-3 py-2 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <InlinePaidInput
+                              value={r.valorPago}
+                              onCommit={(nextVal) => handleValorPagoChange(r, nextVal)}
+                            />
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 max-w-[155px]">
+                            {servResumo.length === 0 ? (
+                              <span className="text-[#C8B9AA]">—</span>
+                            ) : (
+                              <span
+                                className="block truncate text-[10px] text-[#5E4B42]"
+                                title={servResumo.join(' | ')}
+                              >
+                                {servResumo.slice(0, 2).join(' · ')}
+                                {servResumo.length > 2
+                                  ? ` (+${servResumo.length - 2})`
+                                  : ''}
+                              </span>
+                            )}
+                          </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 text-center font-bold whitespace-nowrap">
+                            <span className={badge.cls}>{badge.text}</span>
+                          </td>
+                          <td
+                            className="border-r border-[#EFE7DC] px-2 py-2 text-center whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setAdequacaoRowId(r.id)}
+                              title="Adicionar ou suprimir serviços neste selo"
+                              className="inline-flex min-h-[28px] items-center gap-0.5 rounded-lg border border-[#D8CBB9] bg-white px-2 text-[11px] font-bold text-[#2D1B14] hover:border-[#D94826] hover:bg-[#FDF0EC] hover:text-[#9C2F16]"
+                            >
+                              <Plus className="h-3 w-3 text-[#2B7A4B]" />
+                              <Minus className="h-3 w-3 text-[#B91C1C]" />
+                            </button>
+                          </td>
+                          <td className="px-2 py-2 text-center text-[#857065]">
+                            {isOpen ? (
+                              <ChevronUp className="mx-auto h-4 w-4 text-[#D94826]" />
+                            ) : (
+                              <ChevronDown className="mx-auto h-4 w-4" />
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
                 </tbody>
               </table>
             </ScrollableTable>
@@ -1097,6 +1352,14 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           })()}
         </div>
       )}
+
+      <AdequacaoDrawer
+        row={activeAdequacaoRow}
+        sinapiBanco={db.sinapiBanco}
+        onClose={() => setAdequacaoRowId(null)}
+        onSaveComplementos={handleSaveComplementos}
+        onToast={onToast}
+      />
     </div>
   );
 };

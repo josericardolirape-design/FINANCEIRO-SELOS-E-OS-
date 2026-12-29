@@ -3,6 +3,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { SelosRecord, SelosStatusCategory } from '../types';
 import { uid } from './db';
+import { formatarPoligonal } from './morarBemEngine';
 
 export function normalizarTexto(val: unknown): string {
   if (val === null || val === undefined) return '';
@@ -149,9 +150,32 @@ export async function importarPlanilhaSelos(file: File): Promise<{
 
   const idxMunicipio = findCol(['municipio', 'cidade'], 0);
   const idxNucleo = findCol(['nucleo'], 1);
-  const idxPoligonal = findCol(['poligonal'], 2);
+  // Prioriza cabeçalho explícito "poligonal"; se não achar, verifica se a Coluna G (índice 6) contém nome de poligonal
+  let idxPoligonal = findCol(['poligonal'], null);
   const idxQuadra = findCol(['quadra'], 4);
-  const idxUh = findCol(['unidadehabitacional', 'uh'], 6);
+  const idxUhHeader = findCol(['unidadehabitacional', 'uh'], null);
+  if (idxPoligonal === null && headers.length > 6) {
+    const colGSamples = rows
+      .slice(headerRowIndex + 1, headerRowIndex + 8)
+      .map((r) => String(r?.[6] ?? '').trim())
+      .filter((s) => s.length >= 4 && s !== '-');
+    const colGLooksLikePoligonal = colGSamples.some(
+      (s) => /^\d{1,3}\s*[—–\-.:/]+\s*[A-Za-zÀ-ÿ]/.test(s) || /[A-Za-zÀ-ÿ]{4,}/.test(s)
+    );
+    if (colGLooksLikePoligonal && idxUhHeader !== 6) {
+      idxPoligonal = 6;
+    } else if (headers.length > 2) {
+      idxPoligonal = 2;
+    }
+  }
+  const idxUh =
+    idxUhHeader !== null
+      ? idxUhHeader
+      : idxPoligonal === 6
+        ? null
+        : 6 < headers.length
+          ? 6
+          : null;
   const idxQuadraUhPronta = findCol(['quadrauh', 'uhquadra'], null);
   const idxColH = 7 < headers.length ? 7 : null;
   const idxBenef = findCol(['beneficiario', 'morador', 'titular'], 8);
@@ -191,8 +215,10 @@ export async function importarPlanilhaSelos(file: File): Promise<{
       idx !== null && idx >= 0 && idx < row.length ? row[idx] : '';
 
     const municipio = String(get(idxMunicipio) || 'RECIFE').trim();
-    const nucleo = String(get(idxNucleo) || '').trim();
-    const poligonal = String(get(idxPoligonal) || '').trim();
+    const rawNucleo = String(get(idxNucleo) || '').trim();
+    const nucleo = rawNucleo ? formatarPoligonal(rawNucleo) : '';
+    const rawPoligonal = String(get(idxPoligonal) || '').trim();
+    const poligonal = rawPoligonal ? formatarPoligonal(rawPoligonal) : '';
     const quadra = String(get(idxQuadra) || '').trim();
     const uh = String(get(idxUh) || '').trim();
 
