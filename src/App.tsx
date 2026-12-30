@@ -43,6 +43,8 @@ import {
 } from './lib/firestoreSync';
 import { googleSignIn, googleSignOut, initAuth } from './lib/googleAuth';
 import { SignedOutLanding } from './components/SignedOutLanding';
+import { hasAutoSyncData } from './lib/autoSyncPolicy';
+import { FinancialTable } from './components/FinancialTable';
 import { DashboardView } from './components/DashboardView';
 import { ReconciliationView } from './components/ReconciliationView';
 import {
@@ -67,7 +69,7 @@ const NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Visão Geral', shortLabel: 'Início', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Análise Financeira', shortLabel: 'Início', icon: LayoutDashboard },
   { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
   { id: 'poligonais', label: 'Poligonais', shortLabel: 'Polig.', icon: MapPin },
   { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
@@ -77,7 +79,7 @@ const NAV_ITEMS: Array<{
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
-  dashboard: 'Análise Serviços OS e Adequação Financeira',
+  dashboard: 'Planilha Financeira por Poligonal',
   biblioteca: 'Biblioteca de Arquivos & Laudos',
   poligonais: 'Cadastro de Poligonais & Equipe',
   cruzamento: 'Auditoria OS & Adequação Financeira',
@@ -100,6 +102,7 @@ interface ToastState {
 }
 
 export default function App() {
+  const [showOverview, setShowOverview] = useState(false);
   const [db, setDb] = useState<AppDatabase>(() => createEmptyDatabase());
   const [dbReady, setDbReady] = useState(false);
 
@@ -246,11 +249,7 @@ export default function App() {
     if (cloudLoadedForUidRef.current !== user.uid) return;
     if (cloudSync.status === 'loading') return;
 
-    const hasAnySmallData =
-      db.morarBemUnits.length > 0 ||
-      db.wcSurveys.length > 0 ||
-      db.wireMeasurements.length > 0 ||
-      manifestRef.current.rootHash !== null;
+    const hasAnySmallData = hasAutoSyncData(db, manifestRef.current.rootHash);
     if (!hasAnySmallData) return;
 
     if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
@@ -301,6 +300,7 @@ export default function App() {
     db.wireFormula,
     db.tetoPrograma,
     db.sinapiPorSelo,
+    db.sinapiBanco,
     dbReady,
     user,
   ]);
@@ -443,7 +443,7 @@ export default function App() {
   const handleLinkUnitToSelos = (unit: MorarBemUnit) => {
     const compTot = unit.complementos
       .filter((c) => c.incluir)
-      .reduce((a, c) => a + c.valorTotal, 0);
+      .reduce((a, c) => a + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0);
     const totalProposto = Number((unit.valorOriginal + compTot).toFixed(2));
     const existingIdx = db.selosRecords.findIndex(
       (r) =>
@@ -633,7 +633,9 @@ export default function App() {
 
           {/* Main Content */}
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 pb-24 sm:px-6 lg:py-6 lg:pb-10">
-            {route === 'dashboard' && (
+            {route === 'dashboard' && !showOverview && (<FinancialTable db={db} onChange={setDb} onOpenAudit={() => setRoute('cruzamento')} onOpenOverview={() => setShowOverview(true)} onToast={showToast} />)}
+            {route === 'dashboard' && showOverview && (<button type="button" onClick={() => setShowOverview(false)} className="mb-4 rounded-lg border border-[#E0D3C3] px-3 py-2 text-sm">Voltar à planilha financeira</button>)}
+            {route === 'dashboard' && showOverview && (
               <DashboardView
                 db={db}
                 onNavigate={setRoute}

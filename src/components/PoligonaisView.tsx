@@ -159,7 +159,7 @@ export const PoligonaisView: React.FC<PoligonaisViewProps> = ({
         id: uid(),
         nome: dName,
         fiscais: [],
-        uhsAutorizadas: detectedStats.get(dName) || 0,
+        uhsAutorizadas: 0,
         updatedAt: now,
       });
     }
@@ -277,6 +277,7 @@ export const PoligonaisView: React.FC<PoligonaisViewProps> = ({
               Nome da Poligonal
             </label>
             <input
+              aria-label="Nome da Poligonal"
               type="text"
               list="poligonais-sugeridas"
               value={nome}
@@ -301,6 +302,7 @@ export const PoligonaisView: React.FC<PoligonaisViewProps> = ({
             <input
               type="text"
               inputMode="numeric"
+              aria-label="Qtd. UH / Selos Autorizada a Executar"
               value={uhsAutorizadas}
               onChange={(e) => setUhsAutorizadas(e.target.value.replace(/\D/g, ''))}
               placeholder="Ex.: 50"
