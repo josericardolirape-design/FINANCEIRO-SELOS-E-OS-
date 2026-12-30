@@ -23,7 +23,7 @@ import {
   OS_SERVICE_META,
   type OsServiceAuditSummary,
 } from './osAuditEngine';
-import { formatarPoligonal } from './morarBemEngine';
+import { normalizarPoligonal } from './morarBemEngine';
 import { analisarExecucaoLaudo } from './laudoAnalysis';
 
 export type ReconciliationStatus =
@@ -734,7 +734,7 @@ export function gerarCruzamentoCompleto(
       (excelRec?.poligonal && excelRec.poligonal !== '—' ? excelRec.poligonal : '') ||
       excelRec?.nucleo ||
       '—';
-    const poligonal = formatarPoligonal(poligonalRaw);
+    const poligonal = normalizarPoligonal(poligonalRaw);
 
     const sugestaoAdequacao = analiseLaudo
       ? [
@@ -846,7 +846,7 @@ export function gerarCruzamentoCompleto(
     const saldoAPagar = Number(
       Math.max(0, valorEstimadoPosAnalise - valorPago).toFixed(2)
     );
-    const poligonal = formatarPoligonal(r.poligonal || r.nucleo || '—');
+    const poligonal = normalizarPoligonal(r.poligonal || r.nucleo || '—');
     const sugestaoAdequacao = buildSugestaoAdequacao({
       omissaoCeramicaWc: false,
       acrescimoWc: wcEst.acrescimoWc,

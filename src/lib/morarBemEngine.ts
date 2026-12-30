@@ -202,44 +202,86 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
   };
 }
 
+const POLIGONAL_MINOR_WORDS = new Set(['da', 'de', 'do', 'das', 'dos', 'e', 'em']);
+
+function titleCasePtBr(raw: string): string {
+  return raw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) => {
+      if (word === '/') return '/';
+      if (word.includes('/')) {
+        return word
+          .split('/')
+          .map((part) => (part.trim() ? titleCasePtBr(part.trim()) : ''))
+          .filter(Boolean)
+          .join(' / ');
+      }
+      const lower = word.toLowerCase();
+      if (/^pol\.?$/i.test(word)) return 'Pol';
+      if (/^\d+$/.test(word)) return String(Number.parseInt(word, 10));
+      if (idx > 0 && POLIGONAL_MINOR_WORDS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
 /**
- * Converte formatos com número à frente (ex: "1 — Mustardinha", "02 - Dois Irmãos", "3. Rio Doce")
- * para o padrão limpo "Mustardinha Pol 1", "Dois Irmãos Pol 2", "Rio Doce Pol 3".
+ * Converte formatos com número à frente (ex: "1 — Mustardinha", "02 - Dois Irmãos", "3. Rio Doce", "1 Mustardinha")
+ * ou com zeros à esquerda ("MUSTARDINHA POL 01") para o padrão limpo "Mustardinha Pol 1".
  */
 export function formatarPoligonal(raw: string | undefined | null): string {
   const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!cleaned || cleaned === '-' || cleaned === '—' || cleaned === '–') {
     return '—';
   }
-  // Caso "1 — Mustardinha", "01 - Mustardinha", "1. Mustardinha", "1 / Mustardinha"
-  const m = cleaned.match(/^0*(\d{1,3})\s*(?:[—–\-.:/|]+\s*|\s+)(.+)$/);
+  const normalizedSpaces = cleaned.replace(/\s*\/\s*/g, ' / ');
+  // Caso "1 — Mustardinha", "01 - Mustardinha", "1. Mustardinha", "1 / Mustardinha", "1 Mustardinha"
+  const m = normalizedSpaces.match(/^0*(\d{1,3})\s*(?:[—–\-.:/|]+\s*|\s+)(.+)$/);
   if (m) {
     const num = Number.parseInt(m[1], 10);
-    const nome = m[2].trim();
-    if (nome.length >= 2 && Number.isFinite(num)) {
-      if (/\bpol\.?\s*\d+$/i.test(nome)) return nome;
-      return `${nome} Pol ${num}`;
+    const nomeRaw = m[2].trim();
+    if (nomeRaw.length >= 2 && Number.isFinite(num)) {
+      const existingPol = nomeRaw.match(/^(.+?)\s+pol\.?\s*0*(\d+)$/i);
+      if (existingPol) {
+        return `${titleCasePtBr(existingPol[1])} Pol ${Number.parseInt(existingPol[2], 10)}`;
+      }
+      return `${titleCasePtBr(nomeRaw)} Pol ${num}`;
     }
   }
-  return cleaned;
+  // Caso "MUSTARDINHA POL 01" ou "Mustardinha - Pol 1"
+  const trailingPol = normalizedSpaces.match(/^(.+?)\s*(?:[—–\-.:|]+\s*)?pol\.?\s*0*(\d+)$/i);
+  if (trailingPol && trailingPol[1].trim().length >= 2) {
+    const num = Number.parseInt(trailingPol[2], 10);
+    return `${titleCasePtBr(trailingPol[1].trim())} Pol ${num}`;
+  }
+  return titleCasePtBr(normalizedSpaces);
+}
+
+/**
+ * Chave canônica para deduplicação (ignora acentos, caixa, pontuação e zeros à esquerda).
+ */
+export function chaveCanonicaPoligonal(raw: string | undefined | null): string {
+  const fmt = formatarPoligonal(raw);
+  if (!fmt || fmt === '—') return '';
+  return fmt
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function normalizarPoligonal(raw: string): string {
   if (!raw) return '—';
   const formatted = formatarPoligonal(raw);
+  if (!formatted || formatted === '—') return '—';
   const s = formatted.toUpperCase();
   if (['CABO GATO', 'PEIXINHOS', 'ABO GATO'].some((k) => s.includes(k))) {
-    return 'Cabo Gato / Peixinhos';
+    const polMatch = formatted.match(/\bPol\s+(\d+)\b/i);
+    return polMatch ? `Cabo Gato / Peixinhos Pol ${polMatch[1]}` : 'Cabo Gato / Peixinhos';
   }
-  if (['DOIS IRMÃOS', 'DOIS IRMAOS'].some((k) => s.includes(k))) {
-    return formatted;
-  }
-  if (s.includes('SÃO PAULO') || s.includes('SAO PAULO')) {
-    return formatted;
-  }
-  if (s.includes('PRIMAVERA')) return formatted;
-  if (s.includes('SONHO MEU')) return formatted;
-  if (s.includes('RIO DOCE')) return formatted;
   return formatted.length >= 2 ? formatted : '—';
 }
 
