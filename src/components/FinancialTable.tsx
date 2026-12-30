@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
@@ -8,6 +10,7 @@ import {
   MapPin,
   Maximize2,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
   Upload,
@@ -27,7 +30,9 @@ import { chaveCanonicaPoligonal } from '../lib/morarBemEngine';
 import { AdequacaoDrawer } from './AdequacaoDrawer';
 
 type FilterMode =
+  | 'revisao'
   | 'todos'
+  | 'ok_auto'
   | 'acima_teto'
   | 'com_adequacao'
   | 'erro_eletrica'
@@ -39,6 +44,17 @@ type FilterMode =
   | 'so_excel'
   | 'pendentes';
 
+type ReviewStatusKey = 'ok' | 'estouro' | 'divergencia' | 'revisar';
+
+interface UhDiagnostico {
+  status: ReviewStatusKey;
+  label: string;
+  badgeClass: string;
+  needsReview: boolean;
+  isPendingPdf: boolean;
+  reasons: string[];
+}
+
 interface Props {
   db: AppDatabase;
   onChange: (db: AppDatabase) => void;
@@ -49,6 +65,75 @@ interface Props {
 }
 
 const DEFAULT_GROUP_LIMIT = 50;
+
+function isPendingPdfRow(r: ReconciliationRow): boolean {
+  if (!r.hasPdf) return true;
+  const leitura = r.morarBemUnit?.leituraPdf;
+  if (!leitura || !r.morarBemUnit) return false;
+  const sum = Number(
+    r.morarBemUnit.itens.reduce((acc, i) => acc + i.valorTotal, 0).toFixed(2)
+  );
+  const totalDiff = Number((sum - r.valorPdfOriginal).toFixed(2));
+  return leitura.quantidadeDeclarada !== r.morarBemUnit.itens.length || totalDiff !== 0;
+}
+
+function diagnosticarUh(r: ReconciliationRow): UhDiagnostico {
+  const reasons: string[] = [];
+  const isPendingPdf = isPendingPdfRow(r);
+  const hasDocDiff = r.hasPdf && r.hasExcel && r.diferencaPdfExcel !== 0;
+
+  if (r.acimaDoTeto) reasons.push('Acima do teto');
+  if (hasDocDiff) reasons.push('PDF ≠ Excel');
+  if (r.audit.temAlgumErroCalculo) reasons.push('Erro de cálculo');
+  if (r.audit.eletrica.temProblema) reasons.push('Alerta elétrica');
+  if (r.audit.omissaoCeramicaWc) reasons.push('Omissão WC');
+  if (!r.hasPdf) reasons.push('Sem PDF');
+  else if (isPendingPdf) reasons.push('Leitura PDF incompleta');
+
+  if (r.acimaDoTeto) {
+    return {
+      status: 'estouro',
+      label: 'Estouro',
+      badgeClass: 'border-[#F3C6C2] bg-[#FDECEA] text-[#B42318]',
+      needsReview: true,
+      isPendingPdf,
+      reasons,
+    };
+  }
+  if (
+    hasDocDiff ||
+    r.audit.temAlgumErroCalculo ||
+    r.audit.eletrica.temProblema ||
+    r.audit.omissaoCeramicaWc
+  ) {
+    return {
+      status: 'divergencia',
+      label: 'Divergência',
+      badgeClass: 'border-[#F0D5A8] bg-[#FEF6E7] text-[#9A5B0C]',
+      needsReview: true,
+      isPendingPdf,
+      reasons,
+    };
+  }
+  if (isPendingPdf) {
+    return {
+      status: 'revisar',
+      label: 'Revisar',
+      badgeClass: 'border-[#E0D3C3] bg-[#F7F1E8] text-[#5E4B42]',
+      needsReview: true,
+      isPendingPdf,
+      reasons,
+    };
+  }
+  return {
+    status: 'ok',
+    label: 'OK',
+    badgeClass: 'border-[#BCE2C8] bg-[#EDF7F0] text-[#1F5A37]',
+    needsReview: false,
+    isPendingPdf,
+    reasons: ['Aprovado automaticamente'],
+  };
+}
 
 function parseCurrencyInput(raw: string): number {
   const cleaned = raw.replace(/[^\d.,]/g, '').trim();
@@ -75,7 +160,8 @@ export function FinancialTable({
     [db]
   );
 
-  const [filter, setFilter] = useState<FilterMode>('todos');
+  const [filter, setFilter] = useState<FilterMode>('revisao');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [poligonal, setPoligonal] = useState('todas');
   const [groupByPoligonal, setGroupByPoligonal] = useState(true);
   const [search, setSearch] = useState('');
@@ -124,34 +210,94 @@ export function FinancialTable({
     [rows]
   );
 
-  const pendentesCount = useMemo(
-    () =>
-      rows.filter(
-        (r) =>
-          !r.hasPdf ||
-          Boolean(
-            r.morarBemUnit?.leituraPdf &&
-              (r.morarBemUnit.leituraPdf.quantidadeDeclarada !==
-                r.morarBemUnit.itens.length ||
-                Number(
-                  (
-                    r.morarBemUnit.itens.reduce((sum, i) => sum + i.valorTotal, 0) -
-                    r.valorPdfOriginal
-                  ).toFixed(2)
-                ) !== 0)
-          )
-      ).length,
-    [rows]
-  );
+  const diagnosticoById = useMemo(() => {
+    const map = new Map<string, UhDiagnostico>();
+    for (const r of rows) {
+      map.set(r.id, diagnosticarUh(r));
+    }
+    return map;
+  }, [rows]);
+
+  const scopeRows = useMemo(() => {
+    if (poligonal === 'todas') return rows;
+    if (poligonal === '__sem__') {
+      return rows.filter((r) => !r.poligonal || r.poligonal === '—');
+    }
+    return rows.filter((r) => r.poligonal === poligonal);
+  }, [rows, poligonal]);
+
+  const verdict = useMemo(() => {
+    let orcamento = 0;
+    let projecao = 0;
+    let acimaTeto = 0;
+    let revisao = 0;
+    let okAuto = 0;
+    let pendentes = 0;
+
+    for (const r of scopeRows) {
+      orcamento += r.tetoPrograma;
+      projecao += r.valorEstimadoPosAnalise;
+      if (r.acimaDoTeto) acimaTeto += 1;
+      const diag = diagnosticoById.get(r.id);
+      if (diag?.needsReview) revisao += 1;
+      else okAuto += 1;
+      if (diag?.isPendingPdf) pendentes += 1;
+    }
+
+    orcamento = Number(orcamento.toFixed(2));
+    projecao = Number(projecao.toFixed(2));
+    const saldo = Number((orcamento - projecao).toFixed(2));
+    const pctRaw = orcamento > 0 ? (projecao / orcamento) * 100 : 0;
+    const pctBar = Math.min(100, Math.max(0, pctRaw));
+
+    let tone: 'ok' | 'warn' | 'bad' | 'empty' = 'ok';
+    let title = 'Dentro do orçamento';
+    let subtitle = '';
+
+    if (scopeRows.length === 0) {
+      tone = 'empty';
+      title = 'Aguardando importação de dados';
+      subtitle = 'Envie os laudos PDF ou planilhas Excel para o aplicativo fazer a análise automaticamente.';
+    } else if (saldo < 0) {
+      tone = 'bad';
+      title = 'Acima do orçamento';
+      subtitle = `Projeção excede o teto em ${formatCurrencyBRL(Math.abs(saldo))} · ${acimaTeto} UH(s) estourada(s).`;
+    } else if (acimaTeto > 0) {
+      tone = 'warn';
+      title = 'No limite: há estouros pontuais';
+      subtitle = `Folga geral de ${formatCurrencyBRL(saldo)}, mas ${acimaTeto} UH(s) passam do teto individual.`;
+    } else if (revisao > 0) {
+      tone = 'warn';
+      title = 'Dentro do orçamento · revisar alertas';
+      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · ${revisao} UH(s) com possível divergência para sua conferência.`;
+    } else {
+      tone = 'ok';
+      title = 'Dentro do orçamento';
+      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · todas as UHs foram aprovadas automaticamente.`;
+    }
+
+    return {
+      total: scopeRows.length,
+      orcamento,
+      projecao,
+      saldo,
+      pctRaw,
+      pctBar,
+      acimaTeto,
+      revisao,
+      okAuto,
+      pendentes,
+      tone,
+      title,
+      subtitle,
+    };
+  }, [scopeRows, diagnosticoById]);
+
+  const pendentesCount = verdict.pendentes;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter((r) => {
-      if (poligonal === '__sem__') {
-        if (r.poligonal && r.poligonal !== '—') return false;
-      } else if (poligonal !== 'todas' && r.poligonal !== poligonal) {
-        return false;
-      }
+    return scopeRows.filter((r) => {
       if (
         q &&
         !`${r.selo}${r.uh} ${r.proprietario} ${r.cpf} ${r.poligonal}`
@@ -160,7 +306,12 @@ export function FinancialTable({
       ) {
         return false;
       }
+      const diag = diagnosticoById.get(r.id);
       switch (filter) {
+        case 'revisao':
+          return Boolean(diag?.needsReview);
+        case 'ok_auto':
+          return !diag?.needsReview;
         case 'acima_teto':
           return r.acimaDoTeto;
         case 'com_adequacao':
@@ -180,25 +331,12 @@ export function FinancialTable({
         case 'so_excel':
           return r.status === 'so_excel';
         case 'pendentes':
-          return (
-            !r.hasPdf ||
-            Boolean(
-              r.morarBemUnit?.leituraPdf &&
-                (r.morarBemUnit.leituraPdf.quantidadeDeclarada !==
-                  r.morarBemUnit.itens.length ||
-                  Number(
-                    (
-                      r.morarBemUnit.itens.reduce((sum, i) => sum + i.valorTotal, 0) -
-                      r.valorPdfOriginal
-                    ).toFixed(2)
-                  ) !== 0)
-            )
-          );
+          return Boolean(diag?.isPendingPdf);
         default:
           return true;
       }
     });
-  }, [rows, filter, poligonal, search]);
+  }, [scopeRows, diagnosticoById, filter, search]);
 
   const groups = useMemo(() => {
     const result = new Map<string, ReconciliationRow[]>();
@@ -300,6 +438,7 @@ export function FinancialTable({
   const renderUhRow = (r: ReconciliationRow) => {
     const hasManual = r.valorAdicoes > 0 || r.valorSupressoes > 0;
     const overrun = Math.max(0, r.valorEstimadoPosAnalise - r.tetoPrograma);
+    const diag = diagnosticoById.get(r.id) ?? diagnosticarUh(r);
     return (
       <tr key={r.id} className="border-t border-[#E8DFD3] hover:bg-[#FCF9F4]/70">
         <td className="px-3 py-2.5">
@@ -314,6 +453,14 @@ export function FinancialTable({
           )}
           <p className="max-w-52 truncate text-[#231611]">{r.proprietario}</p>
           <p className="font-mono text-[10px] text-[#857065]">{r.cpf}</p>
+        </td>
+        <td className="px-3 py-2.5 whitespace-nowrap">
+          <span
+            title={diag.reasons.join(' · ')}
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${diag.badgeClass}`}
+          >
+            {diag.label}
+          </span>
         </td>
         <td className="px-3 py-2.5 whitespace-nowrap">
           {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
@@ -396,11 +543,12 @@ export function FinancialTable({
 
   const renderTable = () => (
     <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-[#E8DFD3] bg-[#FFFDF9]">
-      <table className="w-full min-w-[1060px] text-xs tabular-nums">
+      <table className="w-full min-w-[1140px] text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-[#F5ECE2] text-[#231611]">
           <tr>
             {[
               groupByPoligonal ? 'Poligonal / UH' : 'UH / Beneficiário',
+              'Status',
               'PDF',
               'Excel',
               'Dif. documental',
@@ -420,8 +568,46 @@ export function FinancialTable({
         <tbody>
           {filtered.length === 0 ? (
             <tr>
-              <td colSpan={10} className="px-6 py-16 text-center text-[#857065]">
-                Nenhum registro encontrado. Importe os PDFs ou planilhas Excel na Biblioteca.
+              <td colSpan={11} className="px-6 py-14 text-center">
+                {rows.length === 0 ? (
+                  <div className="mx-auto max-w-md space-y-3">
+                    <p className="text-sm font-semibold text-[#2D1B14]">
+                      Nenhum registro importado ainda
+                    </p>
+                    <p className="text-xs text-[#857065]">
+                      Envie os laudos PDF ou planilhas Excel para que o aplicativo faça a análise automaticamente.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onOpenBiblioteca}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#D94826] px-4 text-xs font-bold text-white hover:bg-[#BE3C1E]"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Enviar PDF / Excel</span>
+                    </button>
+                  </div>
+                ) : filter === 'revisao' && verdict.revisao === 0 ? (
+                  <div className="mx-auto max-w-md space-y-3">
+                    <CheckCircle2 className="mx-auto h-7 w-7 text-[#2B7A4B]" />
+                    <p className="text-sm font-bold text-[#1F5A37]">
+                      Nenhuma divergência encontrada
+                    </p>
+                    <p className="text-xs text-[#5E4B42]">
+                      Todas as {scopeRows.length} UH(s) passaram na análise automática e estão dentro do orçamento.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setFilter('todos')}
+                      className="inline-flex min-h-[34px] items-center rounded-xl border border-[#D8CBB9] bg-white px-3.5 text-xs font-bold text-[#2D1B14] hover:bg-[#F5ECE2]"
+                    >
+                      Ver todas as UHs
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[#857065]">
+                    Nenhum registro corresponde aos filtros selecionados.
+                  </p>
+                )}
               </td>
             </tr>
           ) : groupByPoligonal ? (
@@ -447,6 +633,13 @@ export function FinancialTable({
                 }))
               );
               const registration = poligonalByKey.get(chaveCanonicaPoligonal(name));
+
+              const groupBudget = items.reduce((acc, r) => acc + r.tetoPrograma, 0);
+              const groupSaldo = Number((groupBudget - sums[3]).toFixed(2));
+              const groupOverCap = items.some((r) => r.acimaDoTeto);
+              const groupReviewCount = items.filter(
+                (r) => diagnosticoById.get(r.id)?.needsReview
+              ).length;
 
               return (
                 <Fragment key={name}>
@@ -476,6 +669,21 @@ export function FinancialTable({
                         </p>
                       )}
                     </td>
+                    <td className="whitespace-nowrap px-3 py-3">
+                      {groupSaldo < 0 ? (
+                        <span className="inline-flex items-center rounded-md border border-[#F3C6C2] bg-[#FDECEA] px-2 py-0.5 text-[10px] font-bold text-[#B42318]">
+                          Acima
+                        </span>
+                      ) : groupOverCap || groupReviewCount > 0 ? (
+                        <span className="inline-flex items-center rounded-md border border-[#F0D5A8] bg-[#FEF6E7] px-2 py-0.5 text-[10px] font-bold text-[#9A5B0C]">
+                          {groupReviewCount} rev.
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-md border border-[#BCE2C8] bg-[#EDF7F0] px-2 py-0.5 text-[10px] font-bold text-[#1F5A37]">
+                          Dentro
+                        </span>
+                      )}
+                    </td>
                     {[sums[0], sums[1], sums[2], sums[3], sums[4], sums[5]].map(
                       (v, i) => (
                         <td
@@ -497,7 +705,7 @@ export function FinancialTable({
                   {open && items.slice(0, limit).map(renderUhRow)}
                   {open && items.length > limit && (
                     <tr>
-                      <td colSpan={10}>
+                      <td colSpan={11}>
                         <button
                           type="button"
                           onClick={() =>
@@ -521,7 +729,7 @@ export function FinancialTable({
               {filtered.slice(0, flatLimit).map(renderUhRow)}
               {filtered.length > flatLimit && (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <button
                       type="button"
                       onClick={() => setFlatLimit((prev) => prev + 50)}
@@ -538,6 +746,7 @@ export function FinancialTable({
         <tfoot className="sticky bottom-0 bg-[#F5ECE2] font-bold text-[#2D1B14]">
           <tr>
             <td className="px-3 py-3">TOTAL · {filtered.length} UH</td>
+            <td />
             <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.pdf)}</td>
             <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.excel)}</td>
             <td
@@ -560,19 +769,52 @@ export function FinancialTable({
     </div>
   );
 
-  const filterChips: Array<[FilterMode, string]> = [
-    ['todos', `Todos (${rows.length})`],
+  const advancedFilterChips: Array<[FilterMode, string]> = [
     ['acima_teto', `Acima Teto (${summary.acimaTetoCount})`],
     ['com_adequacao', `Adequados (${summary.comAdequacaoCount})`],
     ['erro_eletrica', `Elétrica (${summary.comErroEletricaCount})`],
     ['omissao_wc', `Omissão WC (${summary.omissaoCeramicaWcCount})`],
     ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
-    ['divergencia', `Divergência (${summary.divergenciaCount})`],
+    ['divergencia', `Divergência PDF×Excel (${summary.divergenciaCount})`],
     ['pagos', `Pagos (${summary.pagosCount})`],
     ['bateu', `Bateu (${summary.bateuCount})`],
     ['so_excel', `Só Excel (${summary.soExcelCount})`],
-    ['pendentes', `Pendentes (${pendentesCount})`],
+    ['pendentes', `PDF pendente (${pendentesCount})`],
   ];
+
+  const isAdvancedActive = !['revisao', 'todos', 'ok_auto'].includes(filter);
+
+  const scopeLabel =
+    poligonal === 'todas'
+      ? 'Projeto inteiro'
+      : poligonal === '__sem__'
+      ? 'Sem poligonal'
+      : poligonal;
+
+  const verdictStyle =
+    verdict.tone === 'ok'
+      ? {
+          card: 'border-[#BCE2C8] bg-[#F2FBF5]',
+          iconWrap: 'bg-[#E1F4E7] text-[#1F5A37]',
+          title: 'text-[#1F5A37]',
+        }
+      : verdict.tone === 'bad'
+      ? {
+          card: 'border-[#F3C6C2] bg-[#FEF4F3]',
+          iconWrap: 'bg-[#FBE2DF] text-[#B42318]',
+          title: 'text-[#B42318]',
+        }
+      : verdict.tone === 'warn'
+      ? {
+          card: 'border-[#F0D5A8] bg-[#FFFAF0]',
+          iconWrap: 'bg-[#FBECCE] text-[#9A5B0C]',
+          title: 'text-[#9A5B0C]',
+        }
+      : {
+          card: 'border-[#E8DFD3] bg-white',
+          iconWrap: 'bg-[#F5ECE2] text-[#857065]',
+          title: 'text-[#2D1B14]',
+        };
 
   return (
     <section className="space-y-4">
@@ -580,7 +822,7 @@ export function FinancialTable({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-[#857065]">
-            PDF como fonte principal · Excel opcional para conferência
+            Análise automática · revise apenas possíveis divergências
           </p>
           <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
             Análise Financeira &amp; Auditoria OS
@@ -621,57 +863,117 @@ export function FinancialTable({
         </div>
       </div>
 
-      {/* Parâmetro Global · Teto Financeiro por Selo */}
-      <section className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-[#D94826]">
-              <SlidersHorizontal className="h-4 w-4" />
+      {/* Veredito automático: o projeto está dentro do orçamento? */}
+      <section className={`rounded-2xl border p-4 sm:p-5 ${verdictStyle.card}`}>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${verdictStyle.iconWrap}`}
+            >
+              {verdict.tone === 'ok' ? (
+                <ShieldCheck className="h-5 w-5" />
+              ) : verdict.tone === 'empty' ? (
+                <SlidersHorizontal className="h-5 w-5" />
+              ) : (
+                <AlertTriangle className="h-5 w-5" />
+              )}
             </div>
             <div>
-              <h2 className="text-sm font-bold text-[#2D1B14]">
-                Parâmetro Global · Teto Financeiro por Selo ({formatCurrencyBRL(db.tetoPrograma || 16200)})
-              </h2>
-              <p className="mt-0.5 text-xs text-[#5E4B42]">
-                Defina a regra geral aqui. Para detalhar observações ou adequar um selo, clique em <strong>Analisar / Adequar</strong>.
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#857065]">
+                Situação do orçamento · {scopeLabel}
               </p>
+              <h2 className={`mt-0.5 text-xl font-extrabold tracking-tight ${verdictStyle.title}`}>
+                {verdict.title}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5E4B42]">{verdict.subtitle}</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="flex items-stretch overflow-hidden rounded-xl border border-[#D8CBB9] bg-white focus-within:border-[#D94826]">
-              <span className="flex items-center border-r border-[#E8DFD3] bg-[#FCF9F4] px-3 text-xs font-bold text-[#857065] select-none">
-                R$
-              </span>
-              <input
-                id="teto-programa-input"
-                type="text"
-                inputMode="decimal"
-                value={tetoInput}
-                onChange={(e) => setTetoInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleApplyTeto();
-                }}
-                className="min-h-[38px] w-28 bg-white px-3 font-mono text-sm font-bold text-[#2D1B14] tabular-nums focus:outline-none"
-                placeholder="16.200,00"
-                aria-label="Valor do teto financeiro em reais"
-              />
+          {verdict.total > 0 && (
+            <div className="grid grid-cols-3 gap-3 sm:gap-5 lg:shrink-0">
+              <div>
+                <p className="text-[11px] font-medium text-[#857065]">Orçamento</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                  {formatCurrencyBRL(verdict.orcamento)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#857065]">Projeção</p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                  {formatCurrencyBRL(verdict.projecao)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#857065]">
+                  {verdict.saldo < 0 ? 'Estouro' : 'Folga'}
+                </p>
+                <p
+                  className={`mt-0.5 font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
+                    verdict.saldo < 0 ? 'text-[#B42318]' : 'text-[#1F5A37]'
+                  }`}
+                >
+                  {formatCurrencyBRL(Math.abs(verdict.saldo))}
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleApplyTeto}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-4 text-xs font-bold text-white transition-colors hover:bg-[#3F261C] whitespace-nowrap"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Aplicar em todos</span>
-            </button>
-          </div>
+          )}
         </div>
+
+        {verdict.total > 0 && (
+          <div className="mt-4 space-y-2">
+            <progress
+              max={100}
+              value={verdict.pctBar}
+              aria-label={`Percentual do orçamento utilizado: ${verdict.pctRaw.toFixed(1)}%`}
+              className={`h-2.5 w-full overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:rounded-full ${
+                verdict.tone === 'ok'
+                  ? '[&::-webkit-progress-bar]:bg-[#D7EDDE] [&::-webkit-progress-value]:bg-[#2B7A4B] [&::-moz-progress-bar]:bg-[#2B7A4B] bg-[#D7EDDE]'
+                  : verdict.tone === 'bad'
+                  ? '[&::-webkit-progress-bar]:bg-[#F5D6D2] [&::-webkit-progress-value]:bg-[#D94826] [&::-moz-progress-bar]:bg-[#D94826] bg-[#F5D6D2]'
+                  : '[&::-webkit-progress-bar]:bg-[#F3E2C2] [&::-webkit-progress-value]:bg-[#C97A16] [&::-moz-progress-bar]:bg-[#C97A16] bg-[#F3E2C2]'
+              }`}
+            />
+            <div className="flex flex-col gap-2 text-xs text-[#5E4B42] sm:flex-row sm:items-center sm:justify-between">
+              <p className="tabular-nums">
+                <strong className="text-[#2D1B14]">{verdict.pctRaw.toFixed(1)}%</strong> do teto utilizado ·{' '}
+                <strong className="text-[#1F5A37]">{verdict.okAuto}</strong> aprovada(s) automaticamente ·{' '}
+                <strong className={verdict.revisao > 0 ? 'text-[#B42318]' : 'text-[#2D1B14]'}>
+                  {verdict.revisao}
+                </strong>{' '}
+                para sua revisão
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {verdict.revisao > 0 && filter !== 'revisao' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('revisao')}
+                    className="font-bold text-[#D94826] hover:underline"
+                  >
+                    Revisar {verdict.revisao} pendência(s) →
+                  </button>
+                )}
+                {filter !== 'todos' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('todos')}
+                    className="font-semibold text-[#5E4B42] hover:underline"
+                  >
+                    Ver todas ({verdict.total})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* 4 KPIs Limpos (mantidos da Auditoria) */}
+      {/* 4 KPIs Limpos (clicáveis para filtrar) */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+        <button
+          type="button"
+          onClick={() => setFilter('pagos')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#2B7A4B]/50 hover:bg-[#FCF9F4]"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-[#857065]">Total Pago</p>
             <Wallet className="h-4 w-4 text-[#2B7A4B]" />
@@ -682,9 +984,13 @@ export function FinancialTable({
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
             Saldo: {formatCurrencyBRL(summary.somaSaldoAPagar)} · {summary.pagosCount} pago(s)
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+        <button
+          type="button"
+          onClick={() => setFilter('divergencia')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#C97A16]/50 hover:bg-[#FCF9F4]"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-[#857065]">Divergências</p>
             <FileWarning className="h-4 w-4 text-[#C97A16]" />
@@ -695,9 +1001,13 @@ export function FinancialTable({
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
             PDF {formatCurrencyBRL(summary.somaPdfOriginal)}
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+        <button
+          type="button"
+          onClick={() => setFilter('omissao_wc')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#C97A16]/50 hover:bg-[#FCF9F4]"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-[#857065]">Elétrica &amp; WC</p>
             <Zap className="h-4 w-4 text-[#C97A16]" />
@@ -709,9 +1019,13 @@ export function FinancialTable({
             WC +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios +
             {formatCurrencyBRL(summary.somaAjusteFios)}
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+        <button
+          type="button"
+          onClick={() => setFilter('acima_teto')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#D94826]/50 hover:bg-[#FCF9F4]"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-[#857065]">Projeção Pós-Análise</p>
             <TrendingUp className="h-4 w-4 text-[#D94826]" />
@@ -733,11 +1047,108 @@ export function FinancialTable({
             )}{' '}
             · {summary.altoRiscoCount} alto risco
           </p>
-        </div>
+        </button>
       </div>
 
-      {/* Busca, Poligonal e Filtros Rápidos */}
+      {/* Barra compacta do Teto Global */}
+      <section className="rounded-2xl border border-[#E8DFD3] bg-white px-4 py-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#D94826]" />
+            <p className="text-xs font-semibold text-[#2D1B14]">
+              Teto global por selo:{' '}
+              <span className="font-mono font-bold">
+                {formatCurrencyBRL(db.tetoPrograma || 16200)}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-[#D8CBB9] bg-white focus-within:border-[#D94826]">
+              <span className="flex items-center border-r border-[#E8DFD3] bg-[#FCF9F4] px-2.5 text-xs font-bold text-[#857065] select-none">
+                R$
+              </span>
+              <input
+                id="teto-programa-input"
+                type="text"
+                inputMode="decimal"
+                value={tetoInput}
+                onChange={(e) => setTetoInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleApplyTeto();
+                }}
+                className="min-h-[34px] w-24 bg-white px-2.5 font-mono text-xs font-bold text-[#2D1B14] tabular-nums focus:outline-none"
+                placeholder="16.200,00"
+                aria-label="Valor do teto financeiro em reais"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleApplyTeto}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#2D1B14] px-3 text-xs font-bold text-white transition-colors hover:bg-[#3F261C] whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Aplicar</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Modo de revisão, busca e Poligonal */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFilter('revisao')}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                filter === 'revisao'
+                  ? 'bg-[#D94826] text-white'
+                  : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#2D1B14] hover:bg-[#F3E9DC]'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Só divergências ({verdict.revisao})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('ok_auto')}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                filter === 'ok_auto'
+                  ? 'bg-[#1F5A37] text-white'
+                  : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#2D1B14] hover:bg-[#F3E9DC]'
+              }`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>OK automático ({verdict.okAuto})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('todos')}
+              className={`inline-flex min-h-[34px] items-center rounded-xl px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                filter === 'todos'
+                  ? 'bg-[#2D1B14] text-white'
+                  : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#2D1B14] hover:bg-[#F3E9DC]'
+              }`}
+            >
+              Todas ({verdict.total})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvancedFilters((v) => !v)}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap lg:self-auto ${
+              showAdvancedFilters || isAdvancedActive
+                ? 'bg-[#F5ECE2] text-[#2D1B14]'
+                : 'text-[#5E4B42] hover:bg-[#FCF9F4]'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>{showAdvancedFilters ? 'Ocultar filtros' : 'Mais filtros'}</span>
+          </button>
+        </div>
+
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative w-full sm:max-w-xs">
@@ -788,22 +1199,24 @@ export function FinancialTable({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {filterChips.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilter(key)}
-              className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                filter === key
-                  ? 'bg-[#2D1B14] text-white'
-                  : 'border border-[#E8DFD3] bg-[#FCF9F4] text-[#5E4B42] hover:bg-[#F3E9DC]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {(showAdvancedFilters || isAdvancedActive) && (
+          <div className="flex flex-wrap gap-1.5 border-t border-[#F0E8DC] pt-2.5">
+            {advancedFilterChips.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  filter === key
+                    ? 'bg-[#2D1B14] text-white'
+                    : 'border border-[#E8DFD3] bg-[#FCF9F4] text-[#5E4B42] hover:bg-[#F3E9DC]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Planilha limpa */}
