@@ -118,6 +118,8 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
     [sinapiPorSelo]
   );
 
+  React.useEffect(() => { setSinapiSeloFilter('ativo'); }, [selected?.id]);
+
   const seloAtivoChave = selected
     ? normalizarChaveSelo(selected.cabecalho.selo || selected.cabecalho.quadra)
     : 'GERAL';
@@ -438,10 +440,10 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
   const compTotal = selected
     ? selected.complementos
         .filter((c) => c.incluir)
-        .reduce((a, c) => a + c.valorTotal, 0)
+        .reduce((a, c) => a + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0)
     : 0;
   const valorFinal = selected ? selected.valorOriginal + compTotal : 0;
-  const estouro = selected ? valorFinal > selected.limiteOrcamento + 0.01 : false;
+  const estouro = selected ? valorFinal > selected.limiteOrcamento : false;
 
   const handleExportResumoGeral = () => {
     if (units.length === 0) {
@@ -602,7 +604,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
               {units.map((u) => {
                 const cTot = u.complementos
                   .filter((c) => c.incluir)
-                  .reduce((a, c) => a + c.valorTotal, 0);
+                  .reduce((a, c) => a + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0);
                 const vf = u.valorOriginal + cTot;
                 const active = selected?.id === u.id;
                 return (
@@ -682,7 +684,15 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      exportarPdfUnificadoUh(selected);
+                      const blob = exportarPdfUnificadoUh(selected);
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement('a');
+                      link.href = url;
+                      link.download = `RELATORIO_UNIFICADO_${(selected.cabecalho.selo || 'UH').replace(/[^A-Za-z0-9_]/g, '_')}.pdf`;
+                      document.body.appendChild(link);
+                      link.click();
+                      link.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 30_000);
                       onToast('Relatório PDF unificado baixado.', 'ok');
                     }}
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
@@ -1075,7 +1085,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                         onClick={handleRecalcComps}
                         className="min-h-[36px] rounded-lg border border-[#E8DFD3] bg-[#FDF0EC] px-3 py-1.5 text-xs font-semibold text-[#D94826] hover:bg-[#FBE2DA]"
                       >
-                        Auto-otimizar no Teto
+                        Gerar proposta completa
                       </button>
                       <button
                         type="button"
@@ -1109,8 +1119,7 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
                               colSpan={8}
                               className="px-4 py-10 text-center text-sm text-[#857065]"
                             >
-                              Sem complementos. Clique em &ldquo;Auto-otimizar no
-                              Teto&rdquo; ou &ldquo;Adicionar Serviço&rdquo;.
+                              Sem complementos. Clique em &ldquo;Gerar proposta completa&rdquo; ou &ldquo;Adicionar Serviço&rdquo;.
                             </td>
                           </tr>
                         ) : (

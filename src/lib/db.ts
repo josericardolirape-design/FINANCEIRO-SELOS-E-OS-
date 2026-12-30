@@ -1,3 +1,4 @@
+import { supabase } from '@/integrations/supabase/client';
 import type { AppDatabase, MorarBemUnit, WireFormulaParams } from '../types';
 import { criarSinapiBancoInicial } from './sinapiDictionary';
 
@@ -205,18 +206,23 @@ function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDat
 }
 
 export async function loadDatabase(): Promise<AppDatabase> {
+  const { data: session } = await supabase.auth.getSession();
+  const owner = session.session?.user.id;
+  if (!owner) return createEmptyDatabase();
+  const scopedKey = `${MAIN_KEY}:${owner}`;
+  const scopedFallback = `${FALLBACK_LS_KEY}:${owner}`;
   try {
     const db = await openIDB();
     return await new Promise<AppDatabase>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(MAIN_KEY);
+      const req = store.get(scopedKey);
       req.onsuccess = () => {
         if (req.result) {
           resolve(mergeWithDefaults(req.result as Partial<AppDatabase>));
         } else {
           try {
-            const lsRaw = localStorage.getItem(FALLBACK_LS_KEY);
+            const lsRaw = localStorage.getItem(scopedFallback);
             resolve(lsRaw ? mergeWithDefaults(JSON.parse(lsRaw)) : createEmptyDatabase());
           } catch {
             resolve(createEmptyDatabase());
@@ -227,7 +233,7 @@ export async function loadDatabase(): Promise<AppDatabase> {
     });
   } catch {
     try {
-      const lsRaw = localStorage.getItem(FALLBACK_LS_KEY);
+      const lsRaw = localStorage.getItem(scopedFallback);
       return lsRaw ? mergeWithDefaults(JSON.parse(lsRaw)) : createEmptyDatabase();
     } catch {
       return createEmptyDatabase();
@@ -236,6 +242,11 @@ export async function loadDatabase(): Promise<AppDatabase> {
 }
 
 export async function saveDatabase(data: AppDatabase): Promise<void> {
+  const { data: session } = await supabase.auth.getSession();
+  const owner = session.session?.user.id;
+  if (!owner) return;
+  const scopedKey = `${MAIN_KEY}:${owner}`;
+  const scopedFallback = `${FALLBACK_LS_KEY}:${owner}`;
   const payload: AppDatabase = {
     ...data,
     lastModified: new Date().toISOString(),
@@ -245,7 +256,7 @@ export async function saveDatabase(data: AppDatabase): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(payload, MAIN_KEY);
+      const req = store.put(payload, scopedKey);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
@@ -254,7 +265,7 @@ export async function saveDatabase(data: AppDatabase): Promise<void> {
     // Only fall back to localStorage when IndexedDB is unavailable/fails
   }
   try {
-    localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(payload));
+    localStorage.setItem(scopedFallback, JSON.stringify(payload));
   } catch {
     // Quota exceeded in localStorage
   }
@@ -277,7 +288,7 @@ export function exportDatabaseJson(data: AppDatabase): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export async function parseDatabaseJsonFile(file: File): Promise<AppDatabase> {
