@@ -9,10 +9,10 @@ import {
   FileWarning,
   MapPin,
   Maximize2,
+  Scale,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  TrendingUp,
   Upload,
   Wallet,
   X,
@@ -40,6 +40,7 @@ type FilterMode =
   | 'erro_calculo'
   | 'divergencia'
   | 'pagos'
+  | 'pago_acima'
   | 'bateu'
   | 'so_excel'
   | 'pendentes';
@@ -51,7 +52,15 @@ interface UhDiagnostico {
   label: string;
   badgeClass: string;
   needsReview: boolean;
-  isPendingPdf: boolean;
+  isIncompletePdf: boolean;
+  isWithoutPdf: boolean;
+  refValue: number;
+  refIsExcel: boolean;
+  overrunRef: number;
+  acimaTetoRef: boolean;
+  desvioPago: number | null;
+  kPago: number | null;
+  impactoTecnico: number;
   reasons: string[];
 }
 
@@ -66,8 +75,12 @@ interface Props {
 
 const DEFAULT_GROUP_LIMIT = 50;
 
-function isPendingPdfRow(r: ReconciliationRow): boolean {
-  if (!r.hasPdf) return true;
+function valorReferenciaUh(r: ReconciliationRow): number {
+  return r.hasExcel ? r.valorExcelOrcado : r.valorPdfOriginal;
+}
+
+function isIncompletePdfRead(r: ReconciliationRow): boolean {
+  if (!r.hasPdf) return false;
   const leitura = r.morarBemUnit?.leituraPdf;
   if (!leitura || !r.morarBemUnit) return false;
   const sum = Number(
@@ -79,27 +92,51 @@ function isPendingPdfRow(r: ReconciliationRow): boolean {
 
 function diagnosticarUh(r: ReconciliationRow): UhDiagnostico {
   const reasons: string[] = [];
-  const isPendingPdf = isPendingPdfRow(r);
+  const refValue = Number(valorReferenciaUh(r).toFixed(2));
+  const refIsExcel = r.hasExcel;
+  const overrunRef = Math.max(0, Number((refValue - r.tetoPrograma).toFixed(2)));
+  const acimaTetoRef = refValue > r.tetoPrograma;
   const hasDocDiff = r.hasPdf && r.hasExcel && r.diferencaPdfExcel !== 0;
+  const isWithoutPdf = !r.hasPdf;
+  const isIncompletePdf = isIncompletePdfRead(r);
+  const desvioPago =
+    r.valorPago > 0 ? Number((r.valorPago - refValue).toFixed(2)) : null;
+  const kPago = r.valorPago > 0 && refValue > 0 ? r.valorPago / refValue : null;
+  const impactoTecnico = Number(
+    (
+      r.acrescimoWcEstimado +
+      r.ajusteFiosLiquido +
+      r.valorAdicoes -
+      r.valorSupressoes
+    ).toFixed(2)
+  );
 
-  if (r.acimaDoTeto) reasons.push('Acima do teto');
+  if (acimaTetoRef) reasons.push('Acima do teto (Excel)');
   if (hasDocDiff) reasons.push('PDF ≠ Excel');
   if (r.audit.temAlgumErroCalculo) reasons.push('Erro de cálculo');
-  if (r.audit.eletrica.temProblema) reasons.push('Alerta elétrica');
-  if (r.audit.omissaoCeramicaWc) reasons.push('Omissão WC');
-  if (!r.hasPdf) reasons.push('Sem PDF');
-  else if (isPendingPdf) reasons.push('Leitura PDF incompleta');
+  if (r.audit.eletrica.temProblema) reasons.push('Alerta elétrica (PDF)');
+  if (r.audit.omissaoCeramicaWc) reasons.push('Omissão WC (PDF)');
+  if (isIncompletePdf) reasons.push('Leitura PDF incompleta');
 
-  if (r.acimaDoTeto) {
+  if (acimaTetoRef) {
     return {
       status: 'estouro',
       label: 'Estouro',
       badgeClass: 'border-[#F3C6C2] bg-[#FDECEA] text-[#B42318]',
       needsReview: true,
-      isPendingPdf,
+      isIncompletePdf,
+      isWithoutPdf,
+      refValue,
+      refIsExcel,
+      overrunRef,
+      acimaTetoRef,
+      desvioPago,
+      kPago,
+      impactoTecnico,
       reasons,
     };
   }
+
   if (
     hasDocDiff ||
     r.audit.temAlgumErroCalculo ||
@@ -111,27 +148,55 @@ function diagnosticarUh(r: ReconciliationRow): UhDiagnostico {
       label: 'Divergência',
       badgeClass: 'border-[#F0D5A8] bg-[#FEF6E7] text-[#9A5B0C]',
       needsReview: true,
-      isPendingPdf,
+      isIncompletePdf,
+      isWithoutPdf,
+      refValue,
+      refIsExcel,
+      overrunRef,
+      acimaTetoRef,
+      desvioPago,
+      kPago,
+      impactoTecnico,
       reasons,
     };
   }
-  if (isPendingPdf) {
+
+  if (isIncompletePdf) {
     return {
       status: 'revisar',
       label: 'Revisar',
       badgeClass: 'border-[#E0D3C3] bg-[#F7F1E8] text-[#5E4B42]',
       needsReview: true,
-      isPendingPdf,
+      isIncompletePdf,
+      isWithoutPdf,
+      refValue,
+      refIsExcel,
+      overrunRef,
+      acimaTetoRef,
+      desvioPago,
+      kPago,
+      impactoTecnico,
       reasons,
     };
   }
+
   return {
     status: 'ok',
     label: 'OK',
     badgeClass: 'border-[#BCE2C8] bg-[#EDF7F0] text-[#1F5A37]',
     needsReview: false,
-    isPendingPdf,
-    reasons: ['Aprovado automaticamente'],
+    isIncompletePdf,
+    isWithoutPdf,
+    refValue,
+    refIsExcel,
+    overrunRef,
+    acimaTetoRef,
+    desvioPago,
+    kPago,
+    impactoTecnico,
+    reasons: isWithoutPdf
+      ? ['Excel dentro do teto · sem PDF para análise técnica']
+      : ['Dentro do teto · sem divergência'],
   };
 }
 
@@ -226,29 +291,63 @@ export function FinancialTable({
     return rows.filter((r) => r.poligonal === poligonal);
   }, [rows, poligonal]);
 
-  const verdict = useMemo(() => {
+  const scopeStats = useMemo(() => {
     let orcamento = 0;
-    let projecao = 0;
+    let totalRef = 0;
     let acimaTeto = 0;
     let revisao = 0;
     let okAuto = 0;
-    let pendentes = 0;
+    let semPdf = 0;
+    let docDiv = 0;
+    let erroCalc = 0;
+    let eletrica = 0;
+    let wcCount = 0;
+    let wcValor = 0;
+    let fiosValor = 0;
+    let adicoesValor = 0;
+    let supressoesValor = 0;
+
+    // 2ª Análise: Pago (Real) vs. Excel
+    let pagosCount = 0;
+    let pagoTotal = 0;
+    let refPagas = 0;
+    let pagoAcimaCount = 0;
 
     for (const r of scopeRows) {
+      const d = diagnosticoById.get(r.id)!;
       orcamento += r.tetoPrograma;
-      projecao += r.valorEstimadoPosAnalise;
-      if (r.acimaDoTeto) acimaTeto += 1;
-      const diag = diagnosticoById.get(r.id);
-      if (diag?.needsReview) revisao += 1;
+      totalRef += d.refValue;
+      if (d.acimaTetoRef) acimaTeto += 1;
+      if (d.needsReview) revisao += 1;
       else okAuto += 1;
-      if (diag?.isPendingPdf) pendentes += 1;
+      if (d.isWithoutPdf || d.isIncompletePdf) semPdf += 1;
+      if (r.hasPdf && r.hasExcel && r.diferencaPdfExcel !== 0) docDiv += 1;
+      if (r.audit.temAlgumErroCalculo) erroCalc += 1;
+      if (r.audit.eletrica.temProblema) eletrica += 1;
+      if (r.audit.omissaoCeramicaWc) wcCount += 1;
+      wcValor += r.acrescimoWcEstimado;
+      fiosValor += r.ajusteFiosLiquido;
+      adicoesValor += r.valorAdicoes;
+      supressoesValor += r.valorSupressoes;
+
+      if (r.valorPago > 0) {
+        pagosCount += 1;
+        pagoTotal += r.valorPago;
+        refPagas += d.refValue;
+        if (r.valorPago > d.refValue) pagoAcimaCount += 1;
+      }
     }
 
     orcamento = Number(orcamento.toFixed(2));
-    projecao = Number(projecao.toFixed(2));
-    const saldo = Number((orcamento - projecao).toFixed(2));
-    const pctRaw = orcamento > 0 ? (projecao / orcamento) * 100 : 0;
+    totalRef = Number(totalRef.toFixed(2));
+    const saldo = Number((orcamento - totalRef).toFixed(2));
+    const pctRaw = orcamento > 0 ? (totalRef / orcamento) * 100 : 0;
     const pctBar = Math.min(100, Math.max(0, pctRaw));
+
+    pagoTotal = Number(pagoTotal.toFixed(2));
+    refPagas = Number(refPagas.toFixed(2));
+    const desvioPagoTotal = Number((pagoTotal - refPagas).toFixed(2));
+    const kGlobalPago = refPagas > 0 && pagoTotal > 0 ? pagoTotal / refPagas : null;
 
     let tone: 'ok' | 'warn' | 'bad' | 'empty' = 'ok';
     let title = 'Dentro do orçamento';
@@ -257,43 +356,56 @@ export function FinancialTable({
     if (scopeRows.length === 0) {
       tone = 'empty';
       title = 'Aguardando importação de dados';
-      subtitle = 'Envie os laudos PDF ou planilhas Excel para o aplicativo fazer a análise automaticamente.';
+      subtitle =
+        'Envie os laudos PDF ou planilhas Excel para o aplicativo fazer a análise automaticamente.';
     } else if (saldo < 0) {
       tone = 'bad';
       title = 'Acima do orçamento';
-      subtitle = `Projeção excede o teto em ${formatCurrencyBRL(Math.abs(saldo))} · ${acimaTeto} UH(s) estourada(s).`;
+      subtitle = `Excel excede o teto em ${formatCurrencyBRL(Math.abs(saldo))} · ${acimaTeto} UH(s) acima de ${formatCurrencyBRL(db.tetoPrograma || 16200)}.`;
     } else if (acimaTeto > 0) {
       tone = 'warn';
       title = 'No limite: há estouros pontuais';
-      subtitle = `Folga geral de ${formatCurrencyBRL(saldo)}, mas ${acimaTeto} UH(s) passam do teto individual.`;
+      subtitle = `Folga geral de ${formatCurrencyBRL(saldo)}, mas ${acimaTeto} UH(s) passam do teto no Excel.`;
     } else if (revisao > 0) {
       tone = 'warn';
       title = 'Dentro do orçamento · revisar alertas';
-      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · ${revisao} UH(s) com possível divergência para sua conferência.`;
+      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · ${revisao} UH(s) com divergência ou alerta do PDF.`;
     } else {
       tone = 'ok';
       title = 'Dentro do orçamento';
-      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · todas as UHs foram aprovadas automaticamente.`;
+      subtitle = `Folga de ${formatCurrencyBRL(saldo)} · nenhuma divergência no Excel.`;
     }
 
     return {
       total: scopeRows.length,
       orcamento,
-      projecao,
+      totalRef,
       saldo,
       pctRaw,
       pctBar,
       acimaTeto,
       revisao,
       okAuto,
-      pendentes,
+      semPdf,
+      docDiv,
+      erroCalc,
+      eletrica,
+      wcCount,
+      wcValor: Number(wcValor.toFixed(2)),
+      fiosValor: Number(fiosValor.toFixed(2)),
+      adicoesValor: Number(adicoesValor.toFixed(2)),
+      supressoesValor: Number(supressoesValor.toFixed(2)),
+      pagosCount,
+      pagoTotal,
+      refPagas,
+      desvioPagoTotal,
+      kGlobalPago,
+      pagoAcimaCount,
       tone,
       title,
       subtitle,
     };
-  }, [scopeRows, diagnosticoById]);
-
-  const pendentesCount = verdict.pendentes;
+  }, [scopeRows, diagnosticoById, db.tetoPrograma]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -306,14 +418,14 @@ export function FinancialTable({
       ) {
         return false;
       }
-      const diag = diagnosticoById.get(r.id);
+      const d = diagnosticoById.get(r.id)!;
       switch (filter) {
         case 'revisao':
-          return Boolean(diag?.needsReview);
+          return d.needsReview;
         case 'ok_auto':
-          return !diag?.needsReview;
+          return !d.needsReview;
         case 'acima_teto':
-          return r.acimaDoTeto;
+          return d.acimaTetoRef;
         case 'com_adequacao':
           return r.valorAdicoes > 0 || r.valorSupressoes > 0;
         case 'erro_eletrica':
@@ -326,12 +438,14 @@ export function FinancialTable({
           return r.hasPdf && r.hasExcel && r.diferencaPdfExcel !== 0;
         case 'pagos':
           return r.valorPago > 0;
+        case 'pago_acima':
+          return d.desvioPago !== null && d.desvioPago > 0;
         case 'bateu':
           return r.status === 'bateu';
         case 'so_excel':
           return r.status === 'so_excel';
         case 'pendentes':
-          return Boolean(diag?.isPendingPdf);
+          return d.isWithoutPdf || d.isIncompletePdf;
         default:
           return true;
       }
@@ -341,7 +455,8 @@ export function FinancialTable({
   const groups = useMemo(() => {
     const result = new Map<string, ReconciliationRow[]>();
     for (const row of filtered) {
-      const name = !row.poligonal || row.poligonal === '—' ? 'Sem poligonal' : row.poligonal;
+      const name =
+        !row.poligonal || row.poligonal === '—' ? 'Sem poligonal' : row.poligonal;
       const bucket = result.get(name);
       if (bucket) bucket.push(row);
       else result.set(name, [row]);
@@ -419,26 +534,42 @@ export function FinancialTable({
     });
   }
 
-  const totals = useMemo(
-    () =>
-      filtered.reduce(
-        (a, r) => ({
-          pdf: a.pdf + r.valorPdfOriginal,
-          excel: a.excel + r.valorExcelOrcado,
-          diff: a.diff + (r.hasPdf && r.hasExcel ? r.diferencaPdfExcel : 0),
-          forecast: a.forecast + r.valorEstimadoPosAnalise,
-          paid: a.paid + r.valorPago,
-          overrun: a.overrun + Math.max(0, r.valorEstimadoPosAnalise - r.tetoPrograma),
-        }),
-        { pdf: 0, excel: 0, diff: 0, forecast: 0, paid: 0, overrun: 0 }
-      ),
-    [filtered]
-  );
+  const totals = useMemo(() => {
+    let ref = 0;
+    let pdf = 0;
+    let diff = 0;
+    let overrun = 0;
+    let paid = 0;
+    let desvioPago = 0;
+    let tecnico = 0;
+    const paidItems: Array<{ forecast: number; paid: number }> = [];
+
+    for (const r of filtered) {
+      const d = diagnosticoById.get(r.id)!;
+      ref += d.refValue;
+      pdf += r.valorPdfOriginal;
+      if (r.hasPdf && r.hasExcel) diff += r.diferencaPdfExcel;
+      overrun += d.overrunRef;
+      paid += r.valorPago;
+      if (d.desvioPago !== null) desvioPago += d.desvioPago;
+      tecnico += d.impactoTecnico;
+      paidItems.push({ forecast: d.refValue, paid: r.valorPago });
+    }
+
+    return {
+      ref,
+      pdf,
+      diff,
+      overrun,
+      paid,
+      desvioPago,
+      tecnico,
+      k: weightedPaidK(paidItems),
+    };
+  }, [filtered, diagnosticoById]);
 
   const renderUhRow = (r: ReconciliationRow) => {
-    const hasManual = r.valorAdicoes > 0 || r.valorSupressoes > 0;
-    const overrun = Math.max(0, r.valorEstimadoPosAnalise - r.tetoPrograma);
-    const diag = diagnosticoById.get(r.id) ?? diagnosticarUh(r);
+    const d = diagnosticoById.get(r.id) ?? diagnosticarUh(r);
     return (
       <tr key={r.id} className="border-t border-[#E8DFD3] hover:bg-[#FCF9F4]/70">
         <td className="px-3 py-2.5">
@@ -456,17 +587,22 @@ export function FinancialTable({
         </td>
         <td className="px-3 py-2.5 whitespace-nowrap">
           <span
-            title={diag.reasons.join(' · ')}
-            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${diag.badgeClass}`}
+            title={d.reasons.join(' · ')}
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${d.badgeClass}`}
           >
-            {diag.label}
+            {d.label}
           </span>
         </td>
-        <td className="px-3 py-2.5 whitespace-nowrap">
-          {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
+        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-[#2D1B14]">
+          <span title={d.refIsExcel ? 'Valor oficial do Excel' : 'Sem Excel — usando PDF'}>
+            {formatCurrencyBRL(d.refValue)}
+          </span>
+          {!d.refIsExcel && (
+            <span className="ml-1 text-[10px] font-normal text-[#857065]">PDF</span>
+          )}
         </td>
-        <td className="px-3 py-2.5 whitespace-nowrap">
-          {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
+        <td className="px-3 py-2.5 whitespace-nowrap text-[#5E4B42]">
+          {r.hasPdf ? formatCurrencyBRL(r.valorPdfOriginal) : '—'}
         </td>
         <td className="px-3 py-2.5 whitespace-nowrap">
           {r.hasPdf && r.hasExcel ? (
@@ -483,15 +619,8 @@ export function FinancialTable({
             <span className="text-[#857065]">—</span>
           )}
         </td>
-        <td className="px-3 py-2.5 whitespace-nowrap">
-          <strong className="text-[#2D1B14]">
-            {formatCurrencyBRL(r.valorEstimadoPosAnalise)}
-          </strong>
-          {hasManual && (
-            <p className="font-mono text-[10px] text-[#857065]">
-              +{formatCurrencyBRL(r.valorAdicoes)} / −{formatCurrencyBRL(r.valorSupressoes)}
-            </p>
-          )}
+        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-[#B42318]">
+          {d.overrunRef > 0 ? formatCurrencyBRL(d.overrunRef) : '—'}
         </td>
         <td className="px-3 py-2.5">
           <input
@@ -516,17 +645,31 @@ export function FinancialTable({
           />
         </td>
         <td className="px-3 py-2.5 whitespace-nowrap">
-          {r.valorPago > 0
-            ? formatCurrencyBRL(r.valorPago - r.valorEstimadoPosAnalise)
-            : '—'}
+          {d.desvioPago !== null ? (
+            <span
+              className={`font-semibold ${
+                d.desvioPago > 0 ? 'text-[#B42318]' : 'text-[#1F5A37]'
+              }`}
+            >
+              {d.desvioPago > 0 ? '+' : ''}
+              {formatCurrencyBRL(d.desvioPago)}
+            </span>
+          ) : (
+            <span className="text-[#857065]">—</span>
+          )}
         </td>
-        <td className="px-3 py-2.5 whitespace-nowrap">
-          {r.valorPago > 0 && r.valorEstimadoPosAnalise > 0
-            ? (r.valorPago / r.valorEstimadoPosAnalise).toFixed(4)
-            : '—'}
+        <td className="px-3 py-2.5 whitespace-nowrap text-[#5E4B42]">
+          {d.kPago !== null ? d.kPago.toFixed(4) : '—'}
         </td>
-        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-[#B42318]">
-          {formatCurrencyBRL(overrun)}
+        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] text-[#5E4B42]">
+          {d.impactoTecnico !== 0 ? (
+            <span title="Estimativa técnica separada (WC / Fios / Adições / Supressões) — não altera o Excel">
+              {d.impactoTecnico > 0 ? '+' : ''}
+              {formatCurrencyBRL(d.impactoTecnico)}
+            </span>
+          ) : (
+            '—'
+          )}
         </td>
         <td className="px-3 py-2.5">
           <button
@@ -543,20 +686,20 @@ export function FinancialTable({
 
   const renderTable = () => (
     <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-[#E8DFD3] bg-[#FFFDF9]">
-      <table className="w-full min-w-[1140px] text-xs tabular-nums">
+      <table className="w-full min-w-[1160px] text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-[#F5ECE2] text-[#231611]">
           <tr>
             {[
               groupByPoligonal ? 'Poligonal / UH' : 'UH / Beneficiário',
               'Status',
+              'Excel (ref.)',
               'PDF',
-              'Excel',
-              'Dif. documental',
-              'Previsão corrigida',
-              'Pago',
+              'Dif. PDF×Excel',
+              'Estouro teto',
+              'Pago (real)',
               'Desvio pago',
               'k',
-              'Estouro teto',
+              'Análise PDF',
               'Ações',
             ].map((h) => (
               <th key={h} className="whitespace-nowrap px-3 py-3 text-left font-bold">
@@ -586,14 +729,14 @@ export function FinancialTable({
                       <span>Enviar PDF / Excel</span>
                     </button>
                   </div>
-                ) : filter === 'revisao' && verdict.revisao === 0 ? (
+                ) : filter === 'revisao' && scopeStats.revisao === 0 ? (
                   <div className="mx-auto max-w-md space-y-3">
                     <CheckCircle2 className="mx-auto h-7 w-7 text-[#2B7A4B]" />
                     <p className="text-sm font-bold text-[#1F5A37]">
                       Nenhuma divergência encontrada
                     </p>
                     <p className="text-xs text-[#5E4B42]">
-                      Todas as {scopeRows.length} UH(s) passaram na análise automática e estão dentro do orçamento.
+                      Todas as {scopeRows.length} UH(s) estão dentro do teto no Excel e sem divergências documentais.
                     </p>
                     <button
                       type="button"
@@ -614,32 +757,34 @@ export function FinancialTable({
             groups.map(([name, items]) => {
               const open = expanded[name] === true;
               const limit = groupLimits[name] ?? DEFAULT_GROUP_LIMIT;
-              const sums = items.reduce(
-                (a, r) => [
-                  a[0] + r.valorPdfOriginal,
-                  a[1] + r.valorExcelOrcado,
-                  a[2] + (r.hasPdf && r.hasExcel ? r.diferencaPdfExcel : 0),
-                  a[3] + r.valorEstimadoPosAnalise,
-                  a[4] + r.valorPago,
-                  a[5] + (r.valorPago > 0 ? r.valorPago - r.valorEstimadoPosAnalise : 0),
-                  a[6] + Math.max(0, r.valorEstimadoPosAnalise - r.tetoPrograma),
-                ],
-                [0, 0, 0, 0, 0, 0, 0]
-              );
-              const k = weightedPaidK(
-                items.map((r) => ({
-                  forecast: r.valorEstimadoPosAnalise,
-                  paid: r.valorPago,
-                }))
-              );
-              const registration = poligonalByKey.get(chaveCanonicaPoligonal(name));
+              let gRef = 0;
+              let gPdf = 0;
+              let gDiff = 0;
+              let gOver = 0;
+              let gPaid = 0;
+              let gDesvioPago = 0;
+              let gTec = 0;
+              let gBudget = 0;
+              let gReview = 0;
+              const paidItems: Array<{ forecast: number; paid: number }> = [];
 
-              const groupBudget = items.reduce((acc, r) => acc + r.tetoPrograma, 0);
-              const groupSaldo = Number((groupBudget - sums[3]).toFixed(2));
-              const groupOverCap = items.some((r) => r.acimaDoTeto);
-              const groupReviewCount = items.filter(
-                (r) => diagnosticoById.get(r.id)?.needsReview
-              ).length;
+              for (const r of items) {
+                const d = diagnosticoById.get(r.id)!;
+                gRef += d.refValue;
+                gPdf += r.valorPdfOriginal;
+                if (r.hasPdf && r.hasExcel) gDiff += r.diferencaPdfExcel;
+                gOver += d.overrunRef;
+                gPaid += r.valorPago;
+                if (d.desvioPago !== null) gDesvioPago += d.desvioPago;
+                gTec += d.impactoTecnico;
+                gBudget += r.tetoPrograma;
+                if (d.needsReview) gReview += 1;
+                paidItems.push({ forecast: d.refValue, paid: r.valorPago });
+              }
+
+              const gSaldo = Number((gBudget - gRef).toFixed(2));
+              const k = weightedPaidK(paidItems);
+              const registration = poligonalByKey.get(chaveCanonicaPoligonal(name));
 
               return (
                 <Fragment key={name}>
@@ -670,13 +815,13 @@ export function FinancialTable({
                       )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
-                      {groupSaldo < 0 ? (
+                      {gSaldo < 0 ? (
                         <span className="inline-flex items-center rounded-md border border-[#F3C6C2] bg-[#FDECEA] px-2 py-0.5 text-[10px] font-bold text-[#B42318]">
                           Acima
                         </span>
-                      ) : groupOverCap || groupReviewCount > 0 ? (
+                      ) : gReview > 0 ? (
                         <span className="inline-flex items-center rounded-md border border-[#F0D5A8] bg-[#FEF6E7] px-2 py-0.5 text-[10px] font-bold text-[#9A5B0C]">
-                          {groupReviewCount} rev.
+                          {gReview} rev.
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-md border border-[#BCE2C8] bg-[#EDF7F0] px-2 py-0.5 text-[10px] font-bold text-[#1F5A37]">
@@ -684,21 +829,45 @@ export function FinancialTable({
                         </span>
                       )}
                     </td>
-                    {[sums[0], sums[1], sums[2], sums[3], sums[4], sums[5]].map(
-                      (v, i) => (
-                        <td
-                          key={i}
-                          className={`whitespace-nowrap px-3 py-3 ${
-                            i === 2 && v !== 0 ? 'text-[#B42318]' : ''
-                          }`}
-                        >
-                          {formatCurrencyBRL(v)}
-                        </td>
-                      )
-                    )}
-                    <td className="whitespace-nowrap px-3">{k?.toFixed(4) ?? '—'}</td>
-                    <td className="whitespace-nowrap px-3 text-[#B42318]">
-                      {formatCurrencyBRL(sums[6])}
+                    <td className="whitespace-nowrap px-3 py-3 text-[#2D1B14]">
+                      {formatCurrencyBRL(gRef)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[#5E4B42]">
+                      {formatCurrencyBRL(gPdf)}
+                    </td>
+                    <td
+                      className={`whitespace-nowrap px-3 py-3 ${
+                        gDiff !== 0 ? 'text-[#B42318]' : ''
+                      }`}
+                    >
+                      {formatCurrencyBRL(gDiff)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[#B42318]">
+                      {gOver > 0 ? formatCurrencyBRL(gOver) : '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3">
+                      {formatCurrencyBRL(gPaid)}
+                    </td>
+                    <td
+                      className={`whitespace-nowrap px-3 py-3 ${
+                        gPaid > 0
+                          ? gDesvioPago > 0
+                            ? 'text-[#B42318]'
+                            : 'text-[#1F5A37]'
+                          : 'text-[#857065]'
+                      }`}
+                    >
+                      {gPaid > 0
+                        ? `${gDesvioPago > 0 ? '+' : ''}${formatCurrencyBRL(gDesvioPago)}`
+                        : '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3">
+                      {k?.toFixed(4) ?? '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#5E4B42]">
+                      {gTec !== 0
+                        ? `${gTec > 0 ? '+' : ''}${formatCurrencyBRL(gTec)}`
+                        : '—'}
                     </td>
                     <td />
                   </tr>
@@ -747,8 +916,8 @@ export function FinancialTable({
           <tr>
             <td className="px-3 py-3">TOTAL · {filtered.length} UH</td>
             <td />
+            <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.ref)}</td>
             <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.pdf)}</td>
-            <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.excel)}</td>
             <td
               className={`whitespace-nowrap px-3 ${
                 totals.diff !== 0 ? 'text-[#B42318]' : ''
@@ -756,11 +925,30 @@ export function FinancialTable({
             >
               {formatCurrencyBRL(totals.diff)}
             </td>
-            <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.forecast)}</td>
-            <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.paid)}</td>
-            <td colSpan={2} />
             <td className="whitespace-nowrap px-3 text-[#B42318]">
-              {formatCurrencyBRL(totals.overrun)}
+              {totals.overrun > 0 ? formatCurrencyBRL(totals.overrun) : '—'}
+            </td>
+            <td className="whitespace-nowrap px-3">{formatCurrencyBRL(totals.paid)}</td>
+            <td
+              className={`whitespace-nowrap px-3 ${
+                totals.paid > 0
+                  ? totals.desvioPago > 0
+                    ? 'text-[#B42318]'
+                    : 'text-[#1F5A37]'
+                  : 'text-[#857065]'
+              }`}
+            >
+              {totals.paid > 0
+                ? `${totals.desvioPago > 0 ? '+' : ''}${formatCurrencyBRL(totals.desvioPago)}`
+                : '—'}
+            </td>
+            <td className="whitespace-nowrap px-3">
+              {totals.k !== null ? totals.k.toFixed(4) : '—'}
+            </td>
+            <td className="whitespace-nowrap px-3 font-mono text-[11px] text-[#5E4B42]">
+              {totals.tecnico !== 0
+                ? `${totals.tecnico > 0 ? '+' : ''}${formatCurrencyBRL(totals.tecnico)}`
+                : '—'}
             </td>
             <td />
           </tr>
@@ -770,16 +958,17 @@ export function FinancialTable({
   );
 
   const advancedFilterChips: Array<[FilterMode, string]> = [
-    ['acima_teto', `Acima Teto (${summary.acimaTetoCount})`],
-    ['com_adequacao', `Adequados (${summary.comAdequacaoCount})`],
-    ['erro_eletrica', `Elétrica (${summary.comErroEletricaCount})`],
-    ['omissao_wc', `Omissão WC (${summary.omissaoCeramicaWcCount})`],
-    ['erro_calculo', `Erro Cálculo (${summary.comErroCalculoCount})`],
-    ['divergencia', `Divergência PDF×Excel (${summary.divergenciaCount})`],
-    ['pagos', `Pagos (${summary.pagosCount})`],
-    ['bateu', `Bateu (${summary.bateuCount})`],
+    ['acima_teto', `Acima teto Excel (${scopeStats.acimaTeto})`],
+    ['divergencia', `PDF ≠ Excel (${scopeStats.docDiv})`],
+    ['erro_calculo', `Erro cálculo (${scopeStats.erroCalc})`],
+    ['erro_eletrica', `Alerta elétrica (${scopeStats.eletrica})`],
+    ['omissao_wc', `Omissão WC (${scopeStats.wcCount})`],
+    ['pagos', `Pagos (${scopeStats.pagosCount})`],
+    ['pago_acima', `Pago > Excel (${scopeStats.pagoAcimaCount})`],
+    ['com_adequacao', `Com ajustes manuais (${summary.comAdequacaoCount})`],
+    ['bateu', `PDF = Excel (${summary.bateuCount})`],
     ['so_excel', `Só Excel (${summary.soExcelCount})`],
-    ['pendentes', `PDF pendente (${pendentesCount})`],
+    ['pendentes', `Sem PDF / incompleto (${scopeStats.semPdf})`],
   ];
 
   const isAdvancedActive = !['revisao', 'todos', 'ok_auto'].includes(filter);
@@ -792,19 +981,19 @@ export function FinancialTable({
       : poligonal;
 
   const verdictStyle =
-    verdict.tone === 'ok'
+    scopeStats.tone === 'ok'
       ? {
           card: 'border-[#BCE2C8] bg-[#F2FBF5]',
           iconWrap: 'bg-[#E1F4E7] text-[#1F5A37]',
           title: 'text-[#1F5A37]',
         }
-      : verdict.tone === 'bad'
+      : scopeStats.tone === 'bad'
       ? {
           card: 'border-[#F3C6C2] bg-[#FEF4F3]',
           iconWrap: 'bg-[#FBE2DF] text-[#B42318]',
           title: 'text-[#B42318]',
         }
-      : verdict.tone === 'warn'
+      : scopeStats.tone === 'warn'
       ? {
           card: 'border-[#F0D5A8] bg-[#FFFAF0]',
           iconWrap: 'bg-[#FBECCE] text-[#9A5B0C]',
@@ -822,7 +1011,7 @@ export function FinancialTable({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-[#857065]">
-            Análise automática · revise apenas possíveis divergências
+            Excel como valor oficial · PDF para análise técnica · Pago real como 2ª análise
           </p>
           <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
             Análise Financeira &amp; Auditoria OS
@@ -863,126 +1052,181 @@ export function FinancialTable({
         </div>
       </div>
 
-      {/* Veredito automático: o projeto está dentro do orçamento? */}
-      <section className={`rounded-2xl border p-4 sm:p-5 ${verdictStyle.card}`}>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${verdictStyle.iconWrap}`}
-            >
-              {verdict.tone === 'ok' ? (
-                <ShieldCheck className="h-5 w-5" />
-              ) : verdict.tone === 'empty' ? (
-                <SlidersHorizontal className="h-5 w-5" />
-              ) : (
-                <AlertTriangle className="h-5 w-5" />
-              )}
+      {/* Duas análises claras: (1) Orçamento vs. Excel  |  (2) Pago Real vs. Excel */}
+      <div className="grid gap-3 lg:grid-cols-3">
+        <section
+          className={`rounded-2xl border p-4 sm:p-5 lg:col-span-2 ${verdictStyle.card}`}
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${verdictStyle.iconWrap}`}
+              >
+                {scopeStats.tone === 'ok' ? (
+                  <ShieldCheck className="h-5 w-5" />
+                ) : scopeStats.tone === 'empty' ? (
+                  <SlidersHorizontal className="h-5 w-5" />
+                ) : (
+                  <AlertTriangle className="h-5 w-5" />
+                )}
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#857065]">
+                  1ª análise · Orçamento vs. Excel · {scopeLabel}
+                </p>
+                <h2
+                  className={`mt-0.5 text-xl font-extrabold tracking-tight ${verdictStyle.title}`}
+                >
+                  {scopeStats.title}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#5E4B42]">{scopeStats.subtitle}</p>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#857065]">
-                Situação do orçamento · {scopeLabel}
-              </p>
-              <h2 className={`mt-0.5 text-xl font-extrabold tracking-tight ${verdictStyle.title}`}>
-                {verdict.title}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#5E4B42]">{verdict.subtitle}</p>
-            </div>
+
+            {scopeStats.total > 0 && (
+              <div className="grid grid-cols-3 gap-3 shrink-0">
+                <div>
+                  <p className="text-[11px] font-medium text-[#857065]">Orçamento</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                    {formatCurrencyBRL(scopeStats.orcamento)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#857065]">Excel</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
+                    {formatCurrencyBRL(scopeStats.totalRef)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#857065]">
+                    {scopeStats.saldo < 0 ? 'Estouro' : 'Folga'}
+                  </p>
+                  <p
+                    className={`mt-0.5 font-mono text-xs font-bold tabular-nums whitespace-nowrap ${
+                      scopeStats.saldo < 0 ? 'text-[#B42318]' : 'text-[#1F5A37]'
+                    }`}
+                  >
+                    {formatCurrencyBRL(Math.abs(scopeStats.saldo))}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
-          {verdict.total > 0 && (
-            <div className="grid grid-cols-3 gap-3 sm:gap-5 lg:shrink-0">
-              <div>
-                <p className="text-[11px] font-medium text-[#857065]">Orçamento</p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
-                  {formatCurrencyBRL(verdict.orcamento)}
+          {scopeStats.total > 0 && (
+            <div className="mt-4 space-y-2">
+              <progress
+                max={100}
+                value={scopeStats.pctBar}
+                aria-label={`Percentual do orçamento utilizado: ${scopeStats.pctRaw.toFixed(1)}%`}
+                className={`h-2.5 w-full overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:rounded-full ${
+                  scopeStats.tone === 'ok'
+                    ? '[&::-webkit-progress-bar]:bg-[#D7EDDE] [&::-webkit-progress-value]:bg-[#2B7A4B] [&::-moz-progress-bar]:bg-[#2B7A4B] bg-[#D7EDDE]'
+                    : scopeStats.tone === 'bad'
+                    ? '[&::-webkit-progress-bar]:bg-[#F5D6D2] [&::-webkit-progress-value]:bg-[#D94826] [&::-moz-progress-bar]:bg-[#D94826] bg-[#F5D6D2]'
+                    : '[&::-webkit-progress-bar]:bg-[#F3E2C2] [&::-webkit-progress-value]:bg-[#C97A16] [&::-moz-progress-bar]:bg-[#C97A16] bg-[#F3E2C2]'
+                }`}
+              />
+              <div className="flex flex-col gap-1 text-xs text-[#5E4B42] sm:flex-row sm:items-center sm:justify-between">
+                <p className="tabular-nums">
+                  <strong className="text-[#2D1B14]">
+                    {scopeStats.pctRaw.toFixed(1)}%
+                  </strong>{' '}
+                  do teto · <strong className="text-[#1F5A37]">{scopeStats.okAuto}</strong>{' '}
+                  OK automático ·{' '}
+                  <strong
+                    className={
+                      scopeStats.revisao > 0 ? 'text-[#B42318]' : 'text-[#2D1B14]'
+                    }
+                  >
+                    {scopeStats.revisao}
+                  </strong>{' '}
+                  para revisão
                 </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-medium text-[#857065]">Projeção</p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
-                  {formatCurrencyBRL(verdict.projecao)}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-medium text-[#857065]">
-                  {verdict.saldo < 0 ? 'Estouro' : 'Folga'}
-                </p>
-                <p
-                  className={`mt-0.5 font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
-                    verdict.saldo < 0 ? 'text-[#B42318]' : 'text-[#1F5A37]'
-                  }`}
-                >
-                  {formatCurrencyBRL(Math.abs(verdict.saldo))}
+                <p className="text-[11px] text-[#857065] tabular-nums">
+                  Estimativa PDF separada: WC +{formatCurrencyBRL(scopeStats.wcValor)} ·
+                  Fios +{formatCurrencyBRL(scopeStats.fiosValor)}
                 </p>
               </div>
             </div>
           )}
-        </div>
+        </section>
 
-        {verdict.total > 0 && (
-          <div className="mt-4 space-y-2">
-            <progress
-              max={100}
-              value={verdict.pctBar}
-              aria-label={`Percentual do orçamento utilizado: ${verdict.pctRaw.toFixed(1)}%`}
-              className={`h-2.5 w-full overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:rounded-full ${
-                verdict.tone === 'ok'
-                  ? '[&::-webkit-progress-bar]:bg-[#D7EDDE] [&::-webkit-progress-value]:bg-[#2B7A4B] [&::-moz-progress-bar]:bg-[#2B7A4B] bg-[#D7EDDE]'
-                  : verdict.tone === 'bad'
-                  ? '[&::-webkit-progress-bar]:bg-[#F5D6D2] [&::-webkit-progress-value]:bg-[#D94826] [&::-moz-progress-bar]:bg-[#D94826] bg-[#F5D6D2]'
-                  : '[&::-webkit-progress-bar]:bg-[#F3E2C2] [&::-webkit-progress-value]:bg-[#C97A16] [&::-moz-progress-bar]:bg-[#C97A16] bg-[#F3E2C2]'
-              }`}
-            />
-            <div className="flex flex-col gap-2 text-xs text-[#5E4B42] sm:flex-row sm:items-center sm:justify-between">
-              <p className="tabular-nums">
-                <strong className="text-[#2D1B14]">{verdict.pctRaw.toFixed(1)}%</strong> do teto utilizado ·{' '}
-                <strong className="text-[#1F5A37]">{verdict.okAuto}</strong> aprovada(s) automaticamente ·{' '}
-                <strong className={verdict.revisao > 0 ? 'text-[#B42318]' : 'text-[#2D1B14]'}>
-                  {verdict.revisao}
-                </strong>{' '}
-                para sua revisão
+        {/* 2ª Análise: Pago (Real) vs. Excel */}
+        <section className="flex flex-col justify-between rounded-2xl border border-[#E8DFD3] bg-white p-4 sm:p-5">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#857065]">
+                2ª análise · Pago vs. Excel
               </p>
-              <div className="flex flex-wrap gap-2">
-                {verdict.revisao > 0 && filter !== 'revisao' && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter('revisao')}
-                    className="font-bold text-[#D94826] hover:underline"
-                  >
-                    Revisar {verdict.revisao} pendência(s) →
-                  </button>
-                )}
-                {filter !== 'todos' && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter('todos')}
-                    className="font-semibold text-[#5E4B42] hover:underline"
-                  >
-                    Ver todas ({verdict.total})
-                  </button>
-                )}
-              </div>
+              <Scale className="h-4 w-4 text-[#5E4B42]" />
             </div>
-          </div>
-        )}
-      </section>
 
-      {/* 4 KPIs Limpos (clicáveis para filtrar) */}
+            {scopeStats.pagosCount === 0 ? (
+              <div className="mt-2.5">
+                <p className="text-base font-extrabold text-[#2D1B14]">
+                  Aguardando pagamentos
+                </p>
+                <p className="mt-1 text-xs text-[#857065]">
+                  Preencha a coluna <strong>Pago (real)</strong> na planilha para comparar com o Excel (a mais ou a menos).
+                </p>
+              </div>
+            ) : (
+              <div className="mt-2 space-y-1.5">
+                <p className="font-mono text-xl font-extrabold text-[#2D1B14] tabular-nums">
+                  {formatCurrencyBRL(scopeStats.pagoTotal)}
+                </p>
+                <p className="text-xs text-[#5E4B42] tabular-nums">
+                  Excel das pagas: {formatCurrencyBRL(scopeStats.refPagas)}
+                </p>
+                <p
+                  className={`font-mono text-xs font-bold tabular-nums ${
+                    scopeStats.desvioPagoTotal > 0
+                      ? 'text-[#B42318]'
+                      : 'text-[#1F5A37]'
+                  }`}
+                >
+                  {scopeStats.desvioPagoTotal > 0 ? 'Acima do Excel: +' : 'Economia: '}
+                  {formatCurrencyBRL(Math.abs(scopeStats.desvioPagoTotal))}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3 flex items-center justify-between border-t border-[#F0E8DC] pt-2.5 text-[11px] text-[#857065] tabular-nums">
+            <span>
+              {scopeStats.pagosCount} paga(s)
+              {scopeStats.pagoAcimaCount > 0
+                ? ` · ${scopeStats.pagoAcimaCount} acima`
+                : ''}
+            </span>
+            <span className="font-mono font-bold text-[#2D1B14]">
+              k: {scopeStats.kGlobalPago !== null ? scopeStats.kGlobalPago.toFixed(4) : '—'}
+            </span>
+          </div>
+        </section>
+      </div>
+
+      {/* 4 KPIs Limpos (clicáveis) */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
-          onClick={() => setFilter('pagos')}
-          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#2B7A4B]/50 hover:bg-[#FCF9F4]"
+          onClick={() => setFilter('acima_teto')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#D94826]/50 hover:bg-[#FCF9F4]"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Total Pago</p>
-            <Wallet className="h-4 w-4 text-[#2B7A4B]" />
+            <p className="text-xs font-medium text-[#857065]">Excel vs. Teto</p>
+            <ShieldCheck className="h-4 w-4 text-[#D94826]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
-            {formatCurrencyBRL(summary.somaValorPago)}
+          <p
+            className={`mt-2 font-mono text-xl font-bold tabular-nums ${
+              scopeStats.saldo < 0 ? 'text-[#B42318]' : 'text-[#1F5A37]'
+            }`}
+          >
+            {scopeStats.acimaTeto} acima
           </p>
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            Saldo: {formatCurrencyBRL(summary.somaSaldoAPagar)} · {summary.pagosCount} pago(s)
+            Excel {formatCurrencyBRL(scopeStats.totalRef)}
           </p>
         </button>
 
@@ -992,14 +1236,14 @@ export function FinancialTable({
           className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#C97A16]/50 hover:bg-[#FCF9F4]"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Divergências</p>
+            <p className="text-xs font-medium text-[#857065]">PDF ≠ Excel</p>
             <FileWarning className="h-4 w-4 text-[#C97A16]" />
           </div>
           <p className="mt-2 font-mono text-lg font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
-            {summary.divergenciaCount} div. · {summary.comErroCalculoCount} erro(s)
+            {scopeStats.docDiv} div. · {scopeStats.erroCalc} erro(s)
           </p>
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            PDF {formatCurrencyBRL(summary.somaPdfOriginal)}
+            {scopeStats.semPdf} sem PDF ou incompleto
           </p>
         </button>
 
@@ -1009,43 +1253,32 @@ export function FinancialTable({
           className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#C97A16]/50 hover:bg-[#FCF9F4]"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Elétrica &amp; WC</p>
+            <p className="text-xs font-medium text-[#857065]">Análise PDF (WC &amp; Elétr.)</p>
             <Zap className="h-4 w-4 text-[#C97A16]" />
           </div>
           <p className="mt-2 font-mono text-lg font-bold text-[#C97A16] tabular-nums whitespace-nowrap">
-            {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC
+            {scopeStats.eletrica} elétr. · {scopeStats.wcCount} WC
           </p>
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            WC +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios +
-            {formatCurrencyBRL(summary.somaAjusteFios)}
+            WC +{formatCurrencyBRL(scopeStats.wcValor)} · Fios +
+            {formatCurrencyBRL(scopeStats.fiosValor)}
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => setFilter('acima_teto')}
-          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#D94826]/50 hover:bg-[#FCF9F4]"
+          onClick={() => setFilter('pagos')}
+          className="rounded-2xl border border-[#E8DFD3] bg-white p-4 text-left transition-colors hover:border-[#2B7A4B]/50 hover:bg-[#FCF9F4]"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Projeção Pós-Análise</p>
-            <TrendingUp className="h-4 w-4 text-[#D94826]" />
+            <p className="text-xs font-medium text-[#857065]">Pago (real)</p>
+            <Wallet className="h-4 w-4 text-[#2B7A4B]" />
           </div>
-          <p
-            className={`mt-2 font-mono text-xl font-bold tabular-nums ${
-              summary.saldoGlobalTeto < 0 ? 'text-[#B91C1C]' : 'text-[#2D1B14]'
-            }`}
-          >
-            {formatCurrencyBRL(summary.somaEstimadoPosAnalise)}
+          <p className="mt-2 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
+            {formatCurrencyBRL(scopeStats.pagoTotal)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5E4B42]">
-            {summary.acimaTetoCount > 0 ? (
-              <span className="font-bold text-[#B91C1C]">
-                {summary.acimaTetoCount} estourado(s)
-              </span>
-            ) : (
-              'Dentro do teto'
-            )}{' '}
-            · {summary.altoRiscoCount} alto risco
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
+            {scopeStats.pagosCount} pago(s) · {scopeStats.pagoAcimaCount} acima do Excel
           </p>
         </button>
       </div>
@@ -1108,7 +1341,7 @@ export function FinancialTable({
               }`}
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              <span>Só divergências ({verdict.revisao})</span>
+              <span>Só divergências ({scopeStats.revisao})</span>
             </button>
             <button
               type="button"
@@ -1120,7 +1353,7 @@ export function FinancialTable({
               }`}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>OK automático ({verdict.okAuto})</span>
+              <span>OK automático ({scopeStats.okAuto})</span>
             </button>
             <button
               type="button"
@@ -1131,7 +1364,7 @@ export function FinancialTable({
                   : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#2D1B14] hover:bg-[#F3E9DC]'
               }`}
             >
-              Todas ({verdict.total})
+              Todas ({scopeStats.total})
             </button>
           </div>
 
@@ -1195,7 +1428,7 @@ export function FinancialTable({
           </div>
 
           <p className="text-[11px] text-[#857065]">
-            Edite <strong className="text-[#2D1B14]">Pago</strong> direto na célula.
+            Edite <strong className="text-[#2D1B14]">Pago (real)</strong> direto na célula.
           </p>
         </div>
 
