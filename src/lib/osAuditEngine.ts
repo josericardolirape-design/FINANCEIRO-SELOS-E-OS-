@@ -1153,6 +1153,21 @@ export function auditarParteEletrica(
   };
 }
 
+interface CachedAuditEntry {
+  itensRef: ServiceItem[];
+  itensLen: number;
+  excelRef: OsExcelSnapshot | undefined;
+  excelLen: number;
+  valorOriginal: number;
+  diagWc: MorarBemUnit['cabecalho']['diagnosticoWc'];
+  result: OsServiceAuditSummary;
+}
+
+const unitAuditCache = new WeakMap<
+  MorarBemUnit,
+  WeakMap<Record<string, SinapiPriceEntry>, CachedAuditEntry>
+>();
+
 export function auditarServicosUnidade(
   unit: MorarBemUnit | undefined,
   sinapiDoSelo: Record<string, SinapiPriceEntry>
@@ -1185,6 +1200,22 @@ export function auditarServicosUnidade(
       },
       temAlgumErroCalculo: false,
     };
+  }
+
+  let bySinapi = unitAuditCache.get(unit);
+  if (bySinapi) {
+    const cached = bySinapi.get(sinapiDoSelo);
+    if (
+      cached &&
+      cached.itensRef === unit.itens &&
+      cached.itensLen === unit.itens.length &&
+      cached.excelRef === unit.osExcelSnapshot &&
+      cached.excelLen === (unit.osExcelSnapshot?.itens.length || 0) &&
+      cached.valorOriginal === unit.valorOriginal &&
+      cached.diagWc === unit.cabecalho.diagnosticoWc
+    ) {
+      return cached.result;
+    }
   }
 
   // Mantém itens do PDF puros na auditoria PDF × Excel para evitar dupla contagem com Adição/Supressão
@@ -1289,7 +1320,7 @@ export function auditarServicosUnidade(
     unit
   );
 
-  return {
+  const result: OsServiceAuditSummary = {
     categorias,
     calculoPdf,
     calculoExcel,
@@ -1302,4 +1333,20 @@ export function auditarServicosUnidade(
     eletrica,
     temAlgumErroCalculo: Boolean(calculoPdf?.temErro || calculoExcel?.temErro),
   };
+
+  if (!bySinapi) {
+    bySinapi = new WeakMap();
+    unitAuditCache.set(unit, bySinapi);
+  }
+  bySinapi.set(sinapiDoSelo, {
+    itensRef: unit.itens,
+    itensLen: unit.itens.length,
+    excelRef: unit.osExcelSnapshot,
+    excelLen: unit.osExcelSnapshot?.itens.length || 0,
+    valorOriginal: unit.valorOriginal,
+    diagWc: unit.cabecalho.diagnosticoWc,
+    result,
+  });
+
+  return result;
 }

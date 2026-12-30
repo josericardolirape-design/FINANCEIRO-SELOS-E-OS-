@@ -240,7 +240,7 @@ export function formatarPoligonal(raw: string | undefined | null): string {
   const m = normalizedSpaces.match(/^0*(\d{1,3})\s*(?:[—–\-.:/|]+\s*|\s+)(.+)$/);
   if (m) {
     const num = Number.parseInt(m[1], 10);
-    const nomeRaw = m[2].trim();
+    const nomeRaw = m[2].replace(/^(?:0*\d{1,3}\s*[—–\-.:/|]+\s*)+/, '').trim();
     if (nomeRaw.length >= 2 && Number.isFinite(num)) {
       const existingPol = nomeRaw.match(/^(.+?)\s+pol\.?\s*0*(\d+)$/i);
       if (existingPol) {

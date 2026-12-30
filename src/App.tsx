@@ -9,7 +9,6 @@ import {
   AlertCircle,
   Info,
   X,
-  GitCompareArrows,
   MapPin,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -47,7 +46,6 @@ import { SignedOutLanding } from './components/SignedOutLanding';
 import { hasAutoSyncData } from './lib/autoSyncPolicy';
 import { FinancialTable } from './components/FinancialTable';
 import { DashboardView } from './components/DashboardView';
-import { ReconciliationView } from './components/ReconciliationView';
 import {
   BibliotecaView,
   type BibliotecaTab,
@@ -73,17 +71,16 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Análise Financeira', shortLabel: 'Início', icon: LayoutDashboard },
   { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
   { id: 'poligonais', label: 'Poligonais', shortLabel: 'Polig.', icon: MapPin },
-  { id: 'cruzamento', label: 'Auditoria OS & Teto', shortLabel: 'Auditoria', icon: GitCompareArrows },
   { id: 'quantitativos', label: 'Quantitativos', shortLabel: 'Serviços', icon: Layers },
   { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: Table2 },
   { id: 'sync', label: 'Nuvem', shortLabel: 'Nuvem', icon: Cloud },
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
-  dashboard: 'Planilha Financeira por Poligonal',
+  dashboard: 'Análise Financeira & Auditoria OS',
   biblioteca: 'Biblioteca de Arquivos & Laudos',
   poligonais: 'Cadastro de Poligonais & Equipe',
-  cruzamento: 'Auditoria OS & Adequação Financeira',
+  cruzamento: 'Análise Financeira & Auditoria OS',
   quantitativos: 'Quantitativos de Serviços',
   relatorios: 'Relatórios Comparativos',
   sync: 'Nuvem & Backup',
@@ -92,7 +89,7 @@ const ROUTE_TITLES: Record<AppRoute, string> = {
 const MOBILE_BOTTOM_TABS: AppRoute[] = [
   'dashboard',
   'biblioteca',
-  'cruzamento',
+  'poligonais',
   'quantitativos',
   'sync',
 ];
@@ -134,6 +131,7 @@ export default function App() {
   const manifestRef = useRef<RemoteSyncManifest>(createEmptyManifest());
   const cloudLoadedForUidRef = useRef<string | null>(null);
   const isSyncingCloudRef = useRef(false);
+  const skipNextSaveRef = useRef(false);
   const dbRef = useRef<AppDatabase>(db);
   dbRef.current = db;
 
@@ -158,17 +156,24 @@ export default function App() {
   // Load local offline database on boot
   useEffect(() => {
     loadDatabase()
-      .then((loaded) => setDb(loaded))
+      .then((loaded) => {
+        skipNextSaveRef.current = true;
+        setDb(loaded);
+      })
       .finally(() => setDbReady(true));
   }, []);
 
   // Persist local database changes automatically (debounced)
   useEffect(() => {
     if (!dbReady) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveDatabase(db).catch(() => undefined);
-    }, 800);
+    }, 1200);
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
@@ -187,20 +192,15 @@ export default function App() {
         detected.push(u.cabecalho.poligonal);
       }
     }
-    if (detected.length === 0 && (!db.poligonais || db.poligonais.length === 0)) {
-      return;
-    }
-    const { next, changed } = mesclarPoligonaisAutomaticamente(
-      db.poligonais,
-      detected
-    );
-    if (changed) {
-      setDb((prev) => ({
-        ...prev,
-        poligonais: next,
-      }));
-    }
-  }, [dbReady, db.selosRecords, db.morarBemUnits, db.poligonais]);
+    if (detected.length === 0) return;
+    setDb((prev) => {
+      const { next, changed } = mesclarPoligonaisAutomaticamente(
+        prev.poligonais,
+        detected
+      );
+      return changed ? { ...prev, poligonais: next } : prev;
+    });
+  }, [dbReady, db.selosRecords, db.morarBemUnits]);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -662,7 +662,38 @@ export default function App() {
 
           {/* Main Content */}
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 pb-24 sm:px-6 lg:py-6 lg:pb-10">
-            {route === 'dashboard' && !showOverview && (<FinancialTable db={db} onChange={setDb} onOpenAudit={() => setRoute('cruzamento')} onOpenOverview={() => setShowOverview(true)} onToast={showToast} />)}
+            {((route === 'dashboard' && !showOverview) || route === 'cruzamento') && (
+              <FinancialTable
+                db={db}
+                onChange={setDb}
+                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
+                  setDb((prev) => ({
+                    ...prev,
+                    tetoPrograma: novoTeto,
+                    morarBemUnits: aplicarNasUhs
+                      ? prev.morarBemUnits.map((u) => ({
+                          ...u,
+                          limiteOrcamento: novoTeto,
+                          saldoInicial: Number(
+                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
+                          ),
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      : prev.morarBemUnits,
+                    lastModified: new Date().toISOString(),
+                  }));
+                }}
+                onOpenBiblioteca={() => {
+                  setBibliotecaTab('uploads');
+                  setRoute('biblioteca');
+                }}
+                onOpenOverview={() => {
+                  setRoute('dashboard');
+                  setShowOverview(true);
+                }}
+                onToast={showToast}
+              />
+            )}
             {route === 'dashboard' && showOverview && (<button type="button" onClick={() => setShowOverview(false)} className="mb-4 rounded-lg border border-[#E0D3C3] px-3 py-2 text-sm">Voltar à planilha financeira</button>)}
             {route === 'dashboard' && showOverview && (
               <DashboardView
@@ -794,7 +825,10 @@ export default function App() {
                   );
                 }}
                 onLinkToSelos={handleLinkUnitToSelos}
-                onGoToAudit={() => setRoute('cruzamento')}
+                onGoToAudit={() => {
+                  setShowOverview(false);
+                  setRoute('dashboard');
+                }}
                 onToast={showToast}
               />
             )}
@@ -804,62 +838,6 @@ export default function App() {
                 onChangePoligonais={(poligonais: PoligonalRecord[]) =>
                   updateDb({ poligonais })
                 }
-                onToast={showToast}
-              />
-            )}
-            {route === 'cruzamento' && (
-              <ReconciliationView
-                db={db}
-                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
-                  setDb((prev) => ({
-                    ...prev,
-                    tetoPrograma: novoTeto,
-                    morarBemUnits: aplicarNasUhs
-                      ? prev.morarBemUnits.map((u) => ({
-                          ...u,
-                          limiteOrcamento: novoTeto,
-                          saldoInicial: Number(
-                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
-                          ),
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      : prev.morarBemUnits,
-                    lastModified: new Date().toISOString(),
-                  }));
-                }}
-                onOpenBiblioteca={() => {
-                  setBibliotecaTab('uploads');
-                  setRoute('biblioteca');
-                }}
-                onOpenMorarBem={() => {
-                  setBibliotecaTab('laudos');
-                  setRoute('biblioteca');
-                }}
-                onOpenFios={(u) => {
-                  setActiveWireUnitId(u.id);
-                  setQuantTab('fios');
-                  setRoute('quantitativos');
-                  showToast(
-                    `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
-                    'info'
-                  );
-                }}
-                onOpenWc={() => {
-                  setQuantTab('wc');
-                  setRoute('quantitativos');
-                }}
-                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
-                  updateDb({ morarBemUnits })
-                }
-                onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
-                  updateDb({ selosRecords })
-                }
-                onUpdateSinapiPorSelo={(
-                  sinapiPorSelo: Record<
-                    string,
-                    Record<string, SinapiPriceEntry>
-                  >
-                ) => updateDb({ sinapiPorSelo })}
                 onToast={showToast}
               />
             )}

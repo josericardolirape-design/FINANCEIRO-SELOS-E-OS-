@@ -206,6 +206,9 @@ function ehIndicadorExplicitoWc(descNorm: string, catNorm: string): boolean {
  * 1) Se há serviço de CERÂMICA no WC (piso/parede/azulejo/porcelanato)
  * 2) Quais OUTROS serviços de WC existem (ex.: troca de bacia, chuveiro, pia/lavatório, ralo)
  */
+const wcAnalysisCachePdf = new WeakMap<object, { len: number; result: WcAnalysisResult }>();
+const wcAnalysisCacheExcel = new WeakMap<object, { len: number; result: WcAnalysisResult }>();
+
 export function analisarServicosWc(
   itens: Array<
     Pick<
@@ -215,6 +218,11 @@ export function analisarServicosWc(
   >,
   origem: 'pdf' | 'excel'
 ): WcAnalysisResult {
+  const cacheMap = origem === 'pdf' ? wcAnalysisCachePdf : wcAnalysisCacheExcel;
+  const cached = cacheMap.get(itens);
+  if (cached && cached.len === itens.length) {
+    return cached.result;
+  }
   const itensCeramica: WcServiceSummaryItem[] = [];
   const itensOutrosWc: WcServiceSummaryItem[] = [];
   const tagsSet = new Set<string>();
@@ -346,7 +354,7 @@ export function analisarServicosWc(
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
 
-  return {
+  const result: WcAnalysisResult = {
     temCeramicaWc,
     areaCeramicaPisoM2: Number(areaCeramicaPisoM2.toFixed(2)),
     areaCeramicaParedeM2: Number(areaCeramicaParedeM2.toFixed(2)),
@@ -356,6 +364,8 @@ export function analisarServicosWc(
     itensOutrosWc,
     valorTotalWc: Number(valorTotalWc.toFixed(2)),
   };
+  cacheMap.set(itens, { len: itens.length, result });
+  return result;
 }
 
 function parseNumExcel(val: unknown): number {
@@ -563,12 +573,12 @@ export function cruzarCeramicaWc(
   unit?: MorarBemUnit,
   survey?: WcSurveyRecord
 ): WcCrossCheckResult {
-  const hasPdfItems = Boolean(unit && (unit.itens.length > 0 || unit.complementos.some((c) => c.incluir)));
+  const activeComps = unit ? unit.complementos.filter((c) => c.incluir) : [];
+  const hasPdfItems = Boolean(unit && (unit.itens.length > 0 || activeComps.length > 0));
   const pdfItens = unit
-    ? [
-        ...unit.itens,
-        ...unit.complementos.filter((c) => c.incluir),
-      ]
+    ? activeComps.length > 0
+      ? [...unit.itens, ...activeComps]
+      : unit.itens
     : [];
   const pdfRes = hasPdfItems ? analisarServicosWc(pdfItens, 'pdf') : null;
   const xlsRes = unit?.wcAnaliseExcel || null;

@@ -302,6 +302,10 @@ function buildRootPayload(uid: string, database: AppDatabase) {
   return { payload, hash };
 }
 
+const unitHashCache = new WeakMap<MorarBemUnit, string>();
+const wcHashCache = new WeakMap<WcSurveyRecord, string>();
+const wireHashCache = new WeakMap<WireMeasurement, string>();
+
 function buildUnitDocData(uid: string, unit: MorarBemUnit) {
   const sanitized = stripUnsafeForFirestore(unit);
   const selo = (sanitized.cabecalho?.selo || '').slice(0, 120);
@@ -311,6 +315,7 @@ function buildUnitDocData(uid: string, unit: MorarBemUnit) {
     Math.min(10_000_000, Number(sanitized.valorOriginal || 0))
   );
   const contentHash = fnv1aHash(JSON.stringify({ selo, cpfLimpo, valorOriginal, unit: sanitized }));
+  unitHashCache.set(unit, contentHash);
   return {
     ownerId: uid,
     selo,
@@ -325,6 +330,7 @@ function buildWcSurveyDocData(uid: string, survey: WcSurveyRecord) {
   const sanitized = stripUnsafeForFirestore(survey);
   const seloUh = (sanitized.seloUh || '').slice(0, 120);
   const contentHash = fnv1aHash(JSON.stringify({ seloUh, survey: sanitized }));
+  wcHashCache.set(survey, contentHash);
   return {
     ownerId: uid,
     seloUh,
@@ -337,6 +343,7 @@ function buildWireMeasurementDocData(uid: string, measurement: WireMeasurement) 
   const sanitized = stripUnsafeForFirestore(measurement);
   const seloUh = (sanitized.seloUh || '').slice(0, 120);
   const contentHash = fnv1aHash(JSON.stringify({ seloUh, measurement: sanitized }));
+  wireHashCache.set(measurement, contentHash);
   return {
     ownerId: uid,
     seloUh,
@@ -451,15 +458,20 @@ export async function syncDatabaseDiffToFirestore(
   const currentUnitIds = new Set<string>();
   let unitIdx = 0;
   for (const unit of database.morarBemUnits) {
-    if (unitIdx > 0 && unitIdx % 12 === 0) {
-      await yieldToMain();
-    }
-    unitIdx++;
     const docId = sanitizeDocId(unit.id, 'uh');
     if (currentUnitIds.has(docId)) continue;
     currentUnitIds.add(docId);
-    const data = buildUnitDocData(uid, unit);
     const prevHash = prevManifest.morarBemUnits.get(docId);
+    const cachedHash = unitHashCache.get(unit);
+    if (prevHash && cachedHash && prevHash === cachedHash) {
+      skippedDocs++;
+      continue;
+    }
+    if (unitIdx > 0 && unitIdx % 4 === 0) {
+      await yieldToMain();
+    }
+    unitIdx++;
+    const data = buildUnitDocData(uid, unit);
     if (prevHash === data.contentHash) {
       skippedDocs++;
       continue;
@@ -505,15 +517,20 @@ export async function syncDatabaseDiffToFirestore(
   const currentWcIds = new Set<string>();
   let wcIdx = 0;
   for (const survey of database.wcSurveys) {
-    if (wcIdx > 0 && wcIdx % 25 === 0) {
-      await yieldToMain();
-    }
-    wcIdx++;
     const docId = sanitizeDocId(survey.id, 'wc');
     if (currentWcIds.has(docId)) continue;
     currentWcIds.add(docId);
-    const data = buildWcSurveyDocData(uid, survey);
     const prevHash = prevManifest.wcSurveys.get(docId);
+    const cachedHash = wcHashCache.get(survey);
+    if (prevHash && cachedHash && prevHash === cachedHash) {
+      skippedDocs++;
+      continue;
+    }
+    if (wcIdx > 0 && wcIdx % 15 === 0) {
+      await yieldToMain();
+    }
+    wcIdx++;
+    const data = buildWcSurveyDocData(uid, survey);
     if (prevHash === data.contentHash) {
       skippedDocs++;
       continue;
@@ -557,15 +574,20 @@ export async function syncDatabaseDiffToFirestore(
   const currentWireIds = new Set<string>();
   let wireIdx = 0;
   for (const measurement of database.wireMeasurements) {
-    if (wireIdx > 0 && wireIdx % 25 === 0) {
-      await yieldToMain();
-    }
-    wireIdx++;
     const docId = sanitizeDocId(measurement.id, 'fio');
     if (currentWireIds.has(docId)) continue;
     currentWireIds.add(docId);
-    const data = buildWireMeasurementDocData(uid, measurement);
     const prevHash = prevManifest.wireMeasurements.get(docId);
+    const cachedHash = wireHashCache.get(measurement);
+    if (prevHash && cachedHash && prevHash === cachedHash) {
+      skippedDocs++;
+      continue;
+    }
+    if (wireIdx > 0 && wireIdx % 15 === 0) {
+      await yieldToMain();
+    }
+    wireIdx++;
+    const data = buildWireMeasurementDocData(uid, measurement);
     if (prevHash === data.contentHash) {
       skippedDocs++;
       continue;
@@ -609,6 +631,7 @@ export async function syncDatabaseDiffToFirestore(
   if (includeSinapiGlobal) {
     const currentSeloKeys = new Set<string>();
     for (const [seloKey, entriesMap] of Object.entries(database.sinapiPorSelo || {})) {
+      await yieldToMain();
       const safeKey = seloKey.slice(0, 128);
       const docId = sanitizeDocId(safeKey, 'selo');
       if (currentSeloKeys.has(docId)) continue;
@@ -663,6 +686,7 @@ export async function syncDatabaseDiffToFirestore(
     const totalSinapiBatches = Math.ceil(sinapiEntries.length / SINAPI_BANCO_BATCH_SIZE);
     const currentSinapiBatchIds = new Set<string>();
     for (let i = 0; i < totalSinapiBatches; i++) {
+      await yieldToMain();
       const batchId = `batch_${String(i).padStart(4, '0')}`;
       currentSinapiBatchIds.add(batchId);
       const slice = sinapiEntries.slice(
@@ -847,6 +871,7 @@ export async function loadDatabaseFromFirestore(
       const d = docSnap.data() as { unit?: MorarBemUnit; contentHash?: string };
       if (d.unit) {
         morarBemUnits.push(d.unit);
+        if (d.contentHash) unitHashCache.set(d.unit, d.contentHash);
         manifest.morarBemUnits.set(docSnap.id, d.contentHash || '');
       }
     });
@@ -868,6 +893,7 @@ export async function loadDatabaseFromFirestore(
       const d = docSnap.data() as { survey?: WcSurveyRecord; contentHash?: string };
       if (d.survey) {
         wcSurveys.push(d.survey);
+        if (d.contentHash) wcHashCache.set(d.survey, d.contentHash);
         manifest.wcSurveys.set(docSnap.id, d.contentHash || '');
       }
     });
@@ -892,6 +918,7 @@ export async function loadDatabaseFromFirestore(
       };
       if (d.measurement) {
         wireMeasurements.push(d.measurement);
+        if (d.contentHash) wireHashCache.set(d.measurement, d.contentHash);
         manifest.wireMeasurements.set(docSnap.id, d.contentHash || '');
       }
     });
@@ -1019,6 +1046,7 @@ export async function loadDatabaseFromFirestore(
         ? sinapiBanco
         : fallbackDb.sinapiBanco,
     selosRecords,
+    poligonais: fallbackDb.poligonais || [],
   };
 
   return {

@@ -121,8 +121,12 @@ export interface ReconciliationSummary {
   divergenciaCeramicaCount: number;
 }
 
+const reconNormCache = new Map<string, string>();
 function normText(s: string): string {
-  return String(s || '')
+  const raw = String(s || '');
+  const cached = reconNormCache.get(raw);
+  if (cached !== undefined) return cached;
+  const res = raw
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
@@ -130,6 +134,9 @@ function normText(s: string): string {
     .replace(/[^A-Z0-9\s]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  if (reconNormCache.size > 4000) reconNormCache.clear();
+  reconNormCache.set(raw, res);
+  return res;
 }
 
 function normSeloKey(raw: string): string {
