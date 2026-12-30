@@ -14,12 +14,13 @@ import type {
 } from '../types';
 import { formatCurrencyBRL, uid } from '../lib/db';
 import { formatarSeloUhCodigo } from '../lib/morarBemEngine';
-import { DICIONARIO_SINAPI_PE } from '../lib/sinapiDictionary';
+import { DICIONARIO_SINAPI_PE, obterBancoSinapiPorSelo } from '../lib/sinapiDictionary';
 import type { ReconciliationRow } from '../lib/reconciliationEngine';
 
 interface AdequacaoDrawerProps {
   row: ReconciliationRow | null;
   sinapiBanco: Record<string, SinapiPriceEntry>;
+  sinapiPorSelo?: Record<string, Record<string, SinapiPriceEntry>>;
   onClose: () => void;
   onSaveComplementos: (row: ReconciliationRow, next: ComplementItem[]) => void;
   onToast: (msg: string, tone?: 'ok' | 'err' | 'info') => void;
@@ -39,6 +40,7 @@ const AMBIENTES_OPCOES = [
 export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
   row,
   sinapiBanco,
+  sinapiPorSelo,
   onClose,
   onSaveComplementos,
   onToast,
@@ -68,7 +70,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
     for (const [code, meta] of Object.entries(DICIONARIO_SINAPI_PE)) {
       if (seen.has(code)) continue;
       seen.add(code);
-      const customPrice = sinapiBanco[code]?.precoUnitario;
+      const customPrice = obterBancoSinapiPorSelo(sinapiPorSelo, sinapiBanco, row?.selo || '')[code]?.precoUnitario;
       items.push({
         code,
         desc: meta.desc,
@@ -77,7 +79,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
       });
     }
     return items.slice(0, 60);
-  }, [sinapiBanco]);
+  }, [sinapiBanco, sinapiPorSelo, row?.selo]);
 
   if (!row) return null;
 
@@ -114,7 +116,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
     )
   );
   const saldoTetoPreview = Number((row.tetoPrograma - totalFinalPreview).toFixed(2));
-  const acimaTetoPreview = totalFinalPreview > row.tetoPrograma + 0.01;
+  const acimaTetoPreview = totalFinalPreview > row.tetoPrograma;
 
   const handleSelectPreset = (code: string) => {
     setSinapiPick(code);
@@ -323,6 +325,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
                 Atalho SINAPI (opcional)
               </label>
               <select
+                aria-label="Atalho SINAPI"
                 value={sinapiPick}
                 onChange={(e) => handleSelectPreset(e.target.value)}
                 className="mt-1 min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
@@ -341,6 +344,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
                 Descrição do serviço
               </label>
               <input
+                aria-label="Descrição do serviço"
                 type="text"
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
@@ -357,6 +361,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
                 <input
                   type="text"
                   inputMode="decimal"
+                  aria-label="Quantidade do serviço"
                   value={quantidade}
                   onChange={(e) => setQuantidade(e.target.value)}
                   className="mt-1 min-h-[38px] w-full rounded-xl border border-[#E0D3C3] bg-white px-2.5 font-mono text-xs text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
@@ -380,6 +385,7 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
                 <input
                   type="text"
                   inputMode="decimal"
+                  aria-label="Valor unitário do serviço"
                   value={valorUnitario}
                   onChange={(e) => setValorUnitario(e.target.value)}
                   placeholder="0,00"

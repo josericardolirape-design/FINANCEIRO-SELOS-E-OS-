@@ -19,7 +19,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { User } from '../lib/googleAuth';
 import type { AppDatabase } from '../types';
 import {
   clearDatabase,
@@ -84,9 +84,6 @@ export const SyncView: React.FC<SyncViewProps> = ({
   const summary = useMemo(() => getFirestoreSyncSummary(db), [db]);
   const pythonScript = useMemo(() => gerarScriptPythonIntegrado(db), [db]);
 
-  const freeTierMb = 1024;
-  const usagePct = Math.min(100, (summary.estimatedMb / freeTierMb) * 100);
-
   const handleCopyPython = async () => {
     try {
       await navigator.clipboard.writeText(pythonScript);
@@ -112,7 +109,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
       } else if (confirmAction.type === 'clear_local') {
         const empty = await clearDatabase();
         onReplaceDb(empty);
-        onToast('Banco local limpo com sucesso.', 'info');
+        onToast('Dados apagados. Ao entrar, a exclusão também é salva em Lovable Cloud.', 'info');
       }
     } finally {
       setBusy(false);
@@ -141,14 +138,14 @@ export const SyncView: React.FC<SyncViewProps> = ({
     <div className="space-y-6">
       <div>
         <p className="text-xs font-medium text-[#857065]">
-          Firebase Firestore (sem Google Drive) · Cache Offline · Backup JSON
+          Lovable Cloud (sem Google Drive) · Cache Offline · Backup JSON
         </p>
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#2D1B14]">
-          Banco Offline & Firestore
+          Banco Offline & Lovable Cloud
         </h1>
       </div>
 
-      {/* Firebase Firestore Card */}
+      {/* Lovable Cloud Card */}
       <section className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -157,12 +154,12 @@ export const SyncView: React.FC<SyncViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-semibold text-[#231611]">
-                Firebase Firestore (Nuvem)
+                Lovable Cloud (Nuvem)
               </h2>
               <p className="mt-0.5 text-xs text-[#5E4B42]">
                 {user
                   ? `Conectado como ${user.email || user.displayName} · Sincronização incremental por documento (sem usar Google Drive).`
-                  : 'Não conectado nesta sessão — seus dados continuam salvos localmente no navegador.'}
+                  : 'Não conectado — a exploração é temporária. Entre para salvar seus dados.'}
               </p>
             </div>
           </div>
@@ -181,7 +178,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                   ) : (
                     <CloudUpload className="h-4 w-4" />
                   )}
-                  <span>Enviar p/ Firestore</span>
+                  <span>Enviar p/ Lovable Cloud</span>
                 </button>
                 <button
                   type="button"
@@ -194,7 +191,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                   ) : (
                     <CloudDownload className="h-4 w-4" />
                   )}
-                  <span>Baixar do Firestore</span>
+                  <span>Baixar de Lovable Cloud</span>
                 </button>
                 <button
                   type="button"
@@ -212,7 +209,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 className="gsi-material-button"
               >
                 <span className="gsi-material-button-contents">
-                  Sign in with Google
+                  Continuar com Google
                 </span>
               </button>
             )}
@@ -259,7 +256,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-[#231611]">
-                Uso estimado no plano gratuito (1 GB)
+                Tamanho estimado dos seus dados
               </h3>
               <p className="text-xs text-[#857065]">
                 Projeto: <span className="font-mono">{FIREBASE_PROJECT_ID}</span> ·
@@ -270,22 +267,13 @@ export const SyncView: React.FC<SyncViewProps> = ({
               <p className="font-mono text-base font-bold tabular-nums text-[#2D1B14]">
                 {summary.estimatedMb.toFixed(2)} MB{' '}
                 <span className="text-xs font-normal text-[#857065]">
-                  / 1.024 MB ({usagePct.toFixed(2)}%)
+                  dados estruturados
                 </span>
               </p>
               <p className="text-[11px] text-[#857065]">
                 {summary.totalDocs} documento(s) estruturado(s)
               </p>
             </div>
-          </div>
-
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#F5ECE2]">
-            <div
-              className={`h-full rounded-full transition-all ${
-                usagePct > 80 ? 'bg-amber-500' : 'bg-[#2D1B14]'
-              }`}
-              style={{ width: `${Math.max(usagePct, summary.estimatedMb > 0 ? 1 : 0)}%` }}
-            />
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
@@ -345,17 +333,14 @@ export const SyncView: React.FC<SyncViewProps> = ({
               ao enviar ou baixar manualmente.{' '}
               {summary.selosRecordsCount > 5000 && (
                 <span className="text-amber-800 font-medium">
-                  Recomendado enviar Selos manualmente para poupar a cota diária gratuita de escrita.
+                  Todos os selos são salvos automaticamente quando você entra.
                 </span>
               )}
             </span>
           </label>
 
           <p className="text-[11px] leading-relaxed text-[#857065]">
-            Nenhum PDF bruto ou imagem base64 é enviado ao Firestore — apenas os dados
-            extraídos em JSON estruturado (~15–35 KB por laudo). Assim, 1.000+ laudos PDF
-            ocupam cerca de 20–35 MB (~3% do limite gratuito de 1 GB). Apenas lotes e
-            documentos modificados são regravados.
+            Lovable Cloud guarda seus dados estruturados por conta. O tamanho acima é uma estimativa dos registros, não uma cota contratada.
           </p>
         </div>
       </section>
@@ -370,8 +355,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             </h2>
           </div>
           <p className="text-xs leading-relaxed text-[#5E4B42]">
-            Todos os dados continuam salvos localmente no navegador via IndexedDB e
-            cache offline do Firestore. Exporte cópias JSON periodicamente como
+            Ao entrar, seus dados são salvos em Lovable Cloud e têm uma cópia offline privada neste dispositivo. Exporte cópias JSON periodicamente como
             segurança extra.
           </p>
 
@@ -408,7 +392,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
               className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-800 hover:bg-red-100"
             >
               <Trash2 className="h-4 w-4" />
-              <span>Limpar Dados Locais</span>
+              <span>Apagar dados da conta</span>
             </button>
           </div>
         </div>
@@ -417,7 +401,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
           <div className="flex items-center gap-2.5">
             <Smartphone className="h-5 w-5 text-[#D94826]" />
             <h2 className="text-base font-semibold text-[#231611]">
-              Celular Offline, Git & Vercel
+              Instalação no celular e computador
             </h2>
           </div>
           <p className="text-sm leading-relaxed text-[#5E4B42]">
@@ -432,11 +416,11 @@ export const SyncView: React.FC<SyncViewProps> = ({
             </li>
             <li>
               Entre com a mesma conta Google no PC e no celular para acessar os
-              mesmos laudos e pesquisas no Firebase Firestore.
+              mesmos laudos e pesquisas no Lovable Cloud.
             </li>
             <li>
               O cache local permite consultar e editar offline; ao voltar a conexão,
-              use &ldquo;Enviar p/ Firestore&rdquo; para garantir o envio.
+              use &ldquo;Enviar p/ Lovable Cloud&rdquo; para garantir o envio.
             </li>
           </ol>
           <div className="pt-1">
@@ -520,17 +504,17 @@ export const SyncView: React.FC<SyncViewProps> = ({
         open={Boolean(confirmAction)}
         title={
           confirmAction?.type === 'push'
-            ? 'Enviar alterações para o Firestore?'
+            ? 'Enviar alterações para Lovable Cloud?'
             : confirmAction?.type === 'pull'
-              ? 'Baixar dados do Firestore?'
+              ? 'Baixar dados de Lovable Cloud?'
               : 'Limpar todos os dados locais?'
         }
         description={
           confirmAction?.type === 'push'
-            ? `Apenas os documentos novos ou modificados serão gravados (${summary.morarBemCount} UHs, ${summary.wcSurveysCount} WC, ${summary.wireMeasurementsCount} fios${includeSelos ? `, mais lotes de Valores Selos` : ''}). Nenhum PDF bruto será enviado.`
+            ? `Os registros da sua conta serão salvos (${summary.morarBemCount} UHs, ${summary.wcSurveysCount} WC, ${summary.wireMeasurementsCount} fios${includeSelos ? `, mais lotes de Valores Selos` : ''}). Nenhum PDF bruto será enviado.`
             : confirmAction?.type === 'pull'
-              ? `Substituir os dados atuais deste dispositivo pelos registros salvos na sua conta do Firebase Firestore${includeSelos ? ' (incluindo Valores Selos)' : ' (sem alterar Valores Selos locais)'}?`
-              : 'Apagar todos os registros Selos, UHs Morar Bem, medições de fios e pesquisas WC armazenados neste navegador? Os dados já enviados ao Firestore não serão apagados.'
+              ? `Substituir os dados atuais deste dispositivo pelos registros salvos na sua conta do Lovable Cloud${includeSelos ? ' (incluindo Valores Selos)' : ' (sem alterar Valores Selos locais)'}?`
+              : 'Apagar todos os registros Selos, UHs Morar Bem, medições de fios e pesquisas WC armazenados neste navegador? Ao entrar, a exclusão também será salva em Lovable Cloud. Faça um backup antes.'
         }
         confirmLabel={
           confirmAction?.type === 'clear_local'

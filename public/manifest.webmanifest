@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Análise Serviços OS e Adequação Financeira",
   "short_name": "Análise OS",
-  "description": "Auditoria de serviços de OS em PDF e Excel por CPF, detecção de erros de cálculo, adequação financeira ao teto de R$ 16.200,00, controle de valor pago, inferência de cerâmica no WC e sincronização offline com Firebase Firestore.",
+  "description": "Auditoria de serviços de OS em PDF e Excel por CPF, detecção de erros de cálculo, adequação financeira ao teto de R$ 16.200,00, controle de valor pago, inferência de cerâmica no WC e sincronização offline com Lovable Cloud.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -10,22 +10,26 @@
   "theme_color": "#2D1B14",
   "background_color": "#FCF9F4",
   "lang": "pt-BR",
-  "categories": ["business", "productivity", "utilities"],
+  "categories": [
+    "business",
+    "productivity",
+    "utilities"
+  ],
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "/__l5e/assets-v1/555b7977-f1fd-449e-8360-75f7821b5eda/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/__l5e/assets-v1/b558279f-8e16-4453-b5c4-c66c277acdf7/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "/__l5e/assets-v1/83549479-626a-4210-876c-b4ae68d65fbf/pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

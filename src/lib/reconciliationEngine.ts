@@ -168,7 +168,7 @@ function extractCpfDigits(s: string): string {
 }
 
 function classificarRiscoEstouro(valorPos: number, teto: number): EstouroRiskLevel {
-  if (valorPos > teto + 0.01) return 'estourado';
+  if (valorPos > teto) return 'estourado';
   const ratio = teto > 0 ? valorPos / teto : 0;
   if (ratio >= 0.95) return 'alto';
   if (ratio >= 0.85) return 'medio';
@@ -628,8 +628,8 @@ export function gerarCruzamentoCompleto(
 
     let status: ReconciliationStatus = 'so_pdf';
     if (hasPdf && hasExcel) {
-      // Regra geral: PDF e Excel devem bater com variação de até R$ 1,00 (centavos/arredondamento)
-      status = Math.abs(diff) <= 1.0 ? 'bateu' : 'divergencia';
+      // Zero tolerance: every cent difference is a documentary divergence.
+      status = diff === 0 ? 'bateu' : 'divergencia';
     } else if (!hasPdf && hasExcel) {
       status = 'so_excel';
     }
@@ -648,11 +648,11 @@ export function gerarCruzamentoCompleto(
     const audit = auditarServicosUnidade(unit, sinapiDoSelo);
 
     const ambientes =
-      unit.ambientes.length > 0 ? unit.ambientes : criarAmbientesPadraoUh();
+      unit.ambientes;
     const wireRes = calcularFiosPorCroqui(ambientes, wf);
     const fiosNoLaudo = Number(calcularFiosNoLaudo(unit).toFixed(2));
     const ajusteFiosLiquido = Number(
-      Math.max(0, wireRes.custoCalibrado - fiosNoLaudo).toFixed(2)
+      (unit.ambientes.length > 0 ? Math.max(0, wireRes.custoCalibrado - fiosNoLaudo) : 0).toFixed(2)
     );
 
     // Adições e Supressões lançadas manualmente para este selo
@@ -673,8 +673,10 @@ export function gerarCruzamentoCompleto(
       (c.descricao || 'Serviço').slice(0, 32)
     );
 
+    const hasWcAdjustments = adicoesAtivas.some(c => /WC|BANHEIRO|SANIT|CERAM/i.test(`${c.ambiente} ${c.descricao}`));
+    const hasWireAdjustments = ativos.some(c => /FIO|CABO|EL[EÉ]TR/i.test(`${c.ambiente} ${c.descricao}`));
     const acrescimoWcTotal = Number(
-      Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado).toFixed(2)
+      (hasWcAdjustments ? 0 : Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado)).toFixed(2)
     );
     const valorBase = hasPdf
       ? audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
@@ -688,11 +690,11 @@ export function gerarCruzamentoCompleto(
     const valorEstimadoPosAnalise = Number(
       Math.max(
         0,
-        valorBase + acrescimoWcTotal + ajusteFiosLiquido + saldoAdequacao
+        valorBase + acrescimoWcTotal + (hasWireAdjustments ? 0 : ajusteFiosLiquido) + saldoAdequacao
       ).toFixed(2)
     );
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
-    const acimaDoTeto = valorEstimadoPosAnalise > teto + 0.01;
+    const acimaDoTeto = valorEstimadoPosAnalise > teto;
     const variacaoPct =
       valorBase > 0
         ? Number(
@@ -824,7 +826,7 @@ export function gerarCruzamentoCompleto(
       (valorBase + wcEst.acrescimoWc).toFixed(2)
     );
     const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
-    const acimaDoTeto = valorEstimadoPosAnalise > teto + 0.01;
+    const acimaDoTeto = valorEstimadoPosAnalise > teto;
     const variacaoPct =
       valorBase > 0
         ? Number(

@@ -1,6 +1,0 @@
-{
-  "name": "Selos Integrado",
-  "description": "Plataforma unificada do Projeto Valores Selos e Otimizador Morar Bem PE com cálculo e calibração de fios elétricos, pesquisa de WC, relatórios comparativos em tempo real, banco offline e sincronização com Google Drive.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
