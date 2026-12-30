@@ -31,6 +31,7 @@ import {
   uid,
 } from './lib/db';
 import { mesclarUnidadesMorarBem } from './lib/morarBemEngine';
+import { mesclarPoligonaisAutomaticamente } from './lib/poligonalHelper';
 import {
   formatFirestoreErrorMessage,
   testConnection,
@@ -172,6 +173,34 @@ export default function App() {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, [db, dbReady]);
+
+  // Adiciona e deduplica automaticamente as Poligonais detectadas nos PDFs e planilhas Excel
+  useEffect(() => {
+    if (!dbReady) return;
+    const detected: string[] = [];
+    for (const r of db.selosRecords) {
+      if (r.poligonal && r.poligonal !== '—') detected.push(r.poligonal);
+      else if (r.nucleo && r.nucleo !== '—') detected.push(r.nucleo);
+    }
+    for (const u of db.morarBemUnits) {
+      if (u.cabecalho.poligonal && u.cabecalho.poligonal !== '—') {
+        detected.push(u.cabecalho.poligonal);
+      }
+    }
+    if (detected.length === 0 && (!db.poligonais || db.poligonais.length === 0)) {
+      return;
+    }
+    const { next, changed } = mesclarPoligonaisAutomaticamente(
+      db.poligonais,
+      detected
+    );
+    if (changed) {
+      setDb((prev) => ({
+        ...prev,
+        poligonais: next,
+      }));
+    }
+  }, [dbReady, db.selosRecords, db.morarBemUnits, db.poligonais]);
 
   // Listen to Firebase Auth state
   useEffect(() => {

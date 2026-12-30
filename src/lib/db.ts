@@ -1,5 +1,6 @@
 import type { AppDatabase, MorarBemUnit, WireFormulaParams } from '../types';
 import { criarSinapiBancoInicial } from './sinapiDictionary';
+import { deduplicarPoligonais } from './poligonalHelper';
 
 const DB_NAME = 'selos-integrado-offline-db';
 const DB_VERSION = 1;
@@ -200,7 +201,7 @@ function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDat
     },
     wireMeasurements: Array.isArray(raw.wireMeasurements) ? raw.wireMeasurements : [],
     wcSurveys,
-    poligonais: Array.isArray(raw.poligonais) ? raw.poligonais : [],
+    poligonais: Array.isArray(raw.poligonais) ? deduplicarPoligonais(raw.poligonais) : [],
   };
 }
 

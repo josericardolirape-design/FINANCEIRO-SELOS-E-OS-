@@ -3,7 +3,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { SelosRecord, SelosStatusCategory } from '../types';
 import { uid } from './db';
-import { formatarPoligonal } from './morarBemEngine';
+import { normalizarPoligonal } from './morarBemEngine';
 
 export function normalizarTexto(val: unknown): string {
   if (val === null || val === undefined) return '';
@@ -216,9 +216,9 @@ export async function importarPlanilhaSelos(file: File): Promise<{
 
     const municipio = String(get(idxMunicipio) || 'RECIFE').trim();
     const rawNucleo = String(get(idxNucleo) || '').trim();
-    const nucleo = rawNucleo ? formatarPoligonal(rawNucleo) : '';
+    const nucleo = rawNucleo ? normalizarPoligonal(rawNucleo) : '';
     const rawPoligonal = String(get(idxPoligonal) || '').trim();
-    const poligonal = rawPoligonal ? formatarPoligonal(rawPoligonal) : '';
+    const poligonal = rawPoligonal ? normalizarPoligonal(rawPoligonal) : '';
     const quadra = String(get(idxQuadra) || '').trim();
     const uh = String(get(idxUh) || '').trim();
 
