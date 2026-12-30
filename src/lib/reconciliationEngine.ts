@@ -24,6 +24,7 @@ import {
   type OsServiceAuditSummary,
 } from './osAuditEngine';
 import { formatarPoligonal } from './morarBemEngine';
+import { analisarExecucaoLaudo } from './laudoAnalysis';
 
 export type ReconciliationStatus =
   | 'bateu'
@@ -354,7 +355,7 @@ function buildSugestaoAdequacao(params: {
     parts.push('Revisar elétrica');
   }
   if (params.acimaDoTeto && params.saldoTeto < -0.5) {
-    parts.push(`Suprimir R$ ${Math.abs(params.saldoTeto).toFixed(0)} (teto)`);
+    parts.push(`Estouro de R$ ${Math.abs(params.saldoTeto).toFixed(0)}; preservar serviços necessários`);
   }
   if (parts.length > 0) return parts.join(' · ');
   if (params.adicoesCount > 0 || params.supressoesCount > 0) {
@@ -646,13 +647,14 @@ export function gerarCruzamentoCompleto(
     );
     const wcEst = estimarImpactoWc(unit, wcSurvey, sinapiDoSelo);
     const audit = auditarServicosUnidade(unit, sinapiDoSelo);
+    const analiseLaudo = hasPdf ? analisarExecucaoLaudo(unit) : null;
 
     const ambientes =
       unit.ambientes;
     const wireRes = calcularFiosPorCroqui(ambientes, wf);
     const fiosNoLaudo = Number(calcularFiosNoLaudo(unit).toFixed(2));
     const ajusteFiosLiquido = Number(
-      (unit.ambientes.length > 0 ? Math.max(0, wireRes.custoCalibrado - fiosNoLaudo) : 0).toFixed(2)
+      (!hasPdf && unit.ambientes.length > 0 ? Math.max(0, wireRes.custoCalibrado - fiosNoLaudo) : 0).toFixed(2)
     );
 
     // Adições e Supressões lançadas manualmente para este selo
@@ -676,12 +678,10 @@ export function gerarCruzamentoCompleto(
     const hasWcAdjustments = adicoesAtivas.some(c => /WC|BANHEIRO|SANIT|CERAM/i.test(`${c.ambiente} ${c.descricao}`));
     const hasWireAdjustments = ativos.some(c => /FIO|CABO|EL[EÉ]TR/i.test(`${c.ambiente} ${c.descricao}`));
     const acrescimoWcTotal = Number(
-      (hasWcAdjustments ? 0 : Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado)).toFixed(2)
+      (hasWcAdjustments || (hasPdf && !wcSurvey) ? 0 : Math.max(wcEst.acrescimoWc, audit.custoCeramicaWcEstimado)).toFixed(2)
     );
     const valorBase = hasPdf
-      ? audit.calculoPdf && audit.calculoPdf.somaRealItens > 0
-        ? audit.calculoPdf.somaRealItens
-        : valorPdf
+      ? analiseLaudo?.leituraCompleta ? analiseLaudo.somaCorrigida : valorPdf
       : valorExcel > 0
         ? valorExcel
         : audit.calculoExcel && audit.calculoExcel.somaRealItens > 0
@@ -726,17 +726,26 @@ export function gerarCruzamentoCompleto(
       cleanBeneficiarioName(excelRec?.beneficiario) ||
       '—';
 
-    // Poligonal da Coluna G (Excel via CPF) com fallback no cabeçalho do PDF — sempre formatada ("Mustardinha Pol 1")
+    // PDF is primary; Excel fills only a missing identification.
     const poligonalRaw =
-      (excelRec?.poligonal && excelRec.poligonal !== '—' ? excelRec.poligonal : '') ||
       (unit.cabecalho.poligonal && unit.cabecalho.poligonal !== '—'
         ? unit.cabecalho.poligonal
         : '') ||
+      (excelRec?.poligonal && excelRec.poligonal !== '—' ? excelRec.poligonal : '') ||
       excelRec?.nucleo ||
       '—';
     const poligonal = formatarPoligonal(poligonalRaw);
 
-    const sugestaoAdequacao = buildSugestaoAdequacao({
+    const sugestaoAdequacao = analiseLaudo
+      ? [
+          ...analiseLaudo.alertas,
+          ...(analiseLaudo.correcoes.length ? [`${analiseLaudo.correcoes.length} correção(ões) de cálculo identificada(s)`] : []),
+          ...analiseLaudo.recomendacoes.filter(r => r.status !== 'previsto').map(r => `${r.grupo}: ${r.status === 'preservar' ? 'preservar' : 'verificar observações'}`),
+          ...(audit.eletrica.temProblema ? ['Elétrica: conferir necessidades e quantitativos'] : []),
+          ...(audit.omissaoCeramicaWc ? ['Cerâmica WC: ajuste necessário, quantificação pendente'] : []),
+          ...(acimaDoTeto ? ['Estouro do teto; preservar serviços necessários'] : []),
+        ].join(' · ') || 'Executar serviços conforme o laudo'
+      : buildSugestaoAdequacao({
       omissaoCeramicaWc: audit.omissaoCeramicaWc,
       acrescimoWc: acrescimoWcTotal,
       temProblemaEletrica: audit.eletrica.temProblema,

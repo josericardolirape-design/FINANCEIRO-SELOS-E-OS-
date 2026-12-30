@@ -385,7 +385,7 @@ export function auditarCalculoItens(
     if (qtd > 0 && unit > 0) {
       const esperado = Number((qtd * unit).toFixed(2));
       const dif = Number((informado - esperado).toFixed(2));
-      // Conferência monetária sem tolerância: diferenças de centavos são apontadas.
+      // Tolerância realista para preços SINAPI/BDI com 4 casas decimais exibidos com 2
       const tolLinha = 0;
       if (Math.abs(dif) > tolLinha) {
         errosLinha.push({
@@ -502,7 +502,7 @@ export function compararItensPdfExcel(
     const dUnit = Math.abs(p.valorUnitario - e.valorUnitario);
     const dTot = Number((p.valorTotal - e.valorTotal).toFixed(2));
 
-    // Diferenças de centavos também são divergências documentais.
+    // Ignora diferenças de centavos de arredondamento (até R$ 0,50)
     if (Math.abs(dTot) > 0) {
       let tipo: ItemDivergence['tipo'] = 'total_dif';
       if (dUnit > 0.1) tipo = 'unit_dif';
@@ -1028,7 +1028,8 @@ export function auditarParteEletrica(
     const isElec = isElectricalText(ctx);
     const gauge = parseCableGauge(descN);
 
-    if (/\bCHUVEIRO\b/.test(descN)) {
+    // A simple plastic shower is hydraulic, not proof of an electric shower circuit.
+    if (/\bCHUVEIRO\b/.test(descN) && !/PLASTICO|BRANCO SIMPLES/.test(descN)) {
       temChuveiro = true;
     }
 

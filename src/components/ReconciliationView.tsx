@@ -696,7 +696,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           </div>
 
           <p className="text-[11px] text-[#857065]">
-            Use <strong className="text-[#2D1B14]">+ / -</strong> para lançar adição ou supressão · edite <strong className="text-[#2D1B14]">Pago</strong> na célula.
+            Abra a análise do laudo para ver sugestões baseadas no PDF. Excel é opcional para conferência · edite <strong className="text-[#2D1B14]">Pago</strong> na célula.
           </p>
         </div>
 
@@ -1001,11 +1001,10 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setAdequacaoRowId(r.id)}
-                              title="Adicionar ou suprimir serviços neste selo"
+                              title="Analisar observações e serviços do laudo" aria-label={`Analisar laudo ${r.selo}${r.uh}`}
                               className="inline-flex min-h-[28px] items-center gap-0.5 rounded-lg border border-[#D8CBB9] bg-white px-2 text-[11px] font-bold text-[#2D1B14] hover:border-[#D94826] hover:bg-[#FDF0EC] hover:text-[#9C2F16]"
                             >
-                              <Plus className="h-3 w-3 text-[#2B7A4B]" />
-                              <Minus className="h-3 w-3 text-[#B91C1C]" />
+                              <span>Analisar</span>
                             </button>
                           </td>
                           <td className="px-2 py-2 text-center text-[#857065]">

@@ -111,6 +111,12 @@ export interface MorarBemHeader {
 export interface MorarBemUnit {
   id: string;
   nomeArquivoPdf?: string;
+  leituraPdf?: {
+    observacoes: string;
+    paginaObservacoes: number | null;
+    quantidadeDeclarada: number | null;
+    totalDeclarado: number;
+  };
   cabecalho: MorarBemHeader;
   itens: ServiceItem[];
   complementos: ComplementItem[];

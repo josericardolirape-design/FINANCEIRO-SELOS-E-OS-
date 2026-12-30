@@ -18,6 +18,7 @@ import {
   obterBancoSinapiPorSelo,
 } from './sinapiDictionary';
 import { uid } from './db';
+import { localizarQuadroPrincipal } from './laudoAnalysis';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -659,23 +660,43 @@ function extrairHeaderPagina1(page: PdfPageData | undefined): HeaderExtraido {
   return out;
 }
 
-function extrairItensDoQuadroResumido(
+export function extrairItensDoQuadroResumido(
   pages: PdfPageData[],
   startIdx: number,
   sinapiDoSelo: Record<string, SinapiPriceEntry>
 ): ServiceItem[] {
   const itens: ServiceItem[] = [];
   const headerKeywords = /^(?:QUADRO RESUMIDO|TIPO\s+DESCRI|CÓD\.?\s*SINAPI|SINAPI\s+UNITÁRIO|QUANTIDADE DE SERVIÇOS|PÁGINA\s+\d+)/i;
+  // Descriptions end with their own CÓDIGO marker, even when they cross a page.
+  // Read this column separately so neighboring rows and reference codes do not leak in.
+  const descriptionsByCode = new Map<string, string[]>();
+  let descriptionBuffer = '';
+  let finishedPrincipal = false;
+  for (const page of pages.slice(startIdx)) {
+    for (const line of page.lines) {
+      if (/QUADRO RESUMIDO DE SERVI[ÇC]OS (?:EXTRAS|ADITIVOS)/i.test(line.text)) { finishedPrincipal = true; break; }
+      if (headerKeywords.test(line.text.trim())) continue;
+      const text = line.items.filter(item => item.x >= 160 && item.x < 345).map(item => item.str).join(' ').trim();
+      if (!text || /^(?:DESCRI[ÇC][ÃA]O|VALOR|QUANTIDADE|UNIT[ÁA]RIO|TOTAL)$/i.test(text)) continue;
+      descriptionBuffer = `${descriptionBuffer} ${text}`.trim();
+      const end = descriptionBuffer.match(/C[ÓO]DIGO\s*:\s*([A-Z0-9.]+)/i);
+      if (end) {
+        const code = end[1].toUpperCase();
+        const queue = descriptionsByCode.get(code) || [];
+        queue.push(limparDescricaoServico(descriptionBuffer.slice(0, end.index), code));
+        descriptionsByCode.set(code, queue);
+        descriptionBuffer = descriptionBuffer.slice((end.index || 0) + end[0].length).trim();
+      }
+    }
+    if (finishedPrincipal) break;
+  }
 
   for (let p = startIdx; p < pages.length; p++) {
     const page = pages[p];
-    if (
-      /QUADRO RESUMIDO DE SERVIÇOS EXTRAS|QUADRO RESUMIDO DE SERVIÇOS ADITIVOS/i.test(
-        page.text
-      )
-    ) {
-      break;
-    }
+    // A page may contain the last principal services before the extras heading.
+    const extrasIdx = page.lines.findIndex(l => /QUADRO RESUMIDO DE SERVI[ÇC]OS (?:EXTRAS|ADITIVOS)/i.test(l.text));
+    const principalLines = extrasIdx >= 0 ? page.lines.slice(0, extrasIdx) : page.lines;
+    const principalPage = { ...page, lines: principalLines };
 
     // Encontrar todas as linhas-âncora de serviço nesta página
     const anchors: Array<{
@@ -689,14 +710,14 @@ function extrairItensDoQuadroResumido(
       categoria: string;
     }> = [];
 
-    for (let i = 0; i < page.lines.length; i++) {
-      const line = page.lines[i];
+    for (let i = 0; i < principalPage.lines.length; i++) {
+      const line = principalPage.lines[i];
       if (headerKeywords.test(line.text.trim())) continue;
       if (/QUANTIDADE DE SERVI[ÇC]OS/i.test(line.text)) continue;
 
       // Procurar itens no lado direito (colunas CÓD. SINAPI, QTD, UNIT, TOTAL)
       const codItem = line.items.find(
-        (it) => it.x >= 100 && it.x <= 420 && REGEX_CODIGO_SERVICO.test(it.str)
+        (it) => it.x >= 350 && it.x <= 420 && REGEX_CODIGO_SERVICO.test(it.str)
       );
       const qtdMatch = line.text.match(REGEX_QTD_UNID);
       if (!codItem || !qtdMatch) continue;
@@ -724,7 +745,7 @@ function extrairItensDoQuadroResumido(
       if (valorTotal < 0.05 || valorTotal > 25000 || quantidade <= 0) continue;
 
       const catTokens = line.items
-        .filter((it) => it.x < codItem.x - 4)
+        .filter((it) => it.x < 160)
         .map((it) => it.str)
         .join(' ')
         .trim();
@@ -747,22 +768,22 @@ function extrairItensDoQuadroResumido(
       const sinapiInfo = sinapiDoSelo[anc.codigo];
       const prevAnchorIdx = a === 0 ? -1 : anchors[a - 1].lineIdx;
       const nextAnchorIdx =
-        a === anchors.length - 1 ? page.lines.length : anchors[a + 1].lineIdx;
+        a === anchors.length - 1 ? principalPage.lines.length : anchors[a + 1].lineIdx;
 
       const descStart =
         prevAnchorIdx === -1
           ? Math.max(0, anc.lineIdx - 8)
           : Math.max(prevAnchorIdx + 1, Math.floor((prevAnchorIdx + anc.lineIdx) / 2) + 1);
       const descEnd =
-        nextAnchorIdx === page.lines.length
-          ? Math.min(page.lines.length - 1, anc.lineIdx + 8)
+        nextAnchorIdx === principalPage.lines.length
+          ? Math.min(principalPage.lines.length - 1, anc.lineIdx + 8)
           : Math.min(nextAnchorIdx - 1, Math.ceil((anc.lineIdx + nextAnchorIdx) / 2));
 
       const descParts: string[] = [];
       const catParts: string[] = anc.categoria ? [anc.categoria] : [];
 
       for (let li = descStart; li <= descEnd; li++) {
-        const l = page.lines[li];
+        const l = principalPage.lines[li];
         if (!l || headerKeywords.test(l.text.trim())) continue;
         if (/QUANTIDADE DE SERVI[ÇC]OS|P[ÁA]GINA\s+\d+/i.test(l.text)) continue;
 
@@ -794,7 +815,7 @@ function extrairItensDoQuadroResumido(
         }
       }
 
-      const descRaw = limparDescricaoServico(descParts.join(' '), anc.codigo);
+      const descRaw = descriptionsByCode.get(anc.codigo)?.shift() || limparDescricaoServico(descParts.join(' '), anc.codigo);
       const descricaoFinal = (
         descRaw.length >= 6
           ? descRaw
@@ -820,6 +841,7 @@ function extrairItensDoQuadroResumido(
         });
       }
     }
+    if (extrasIdx >= 0) break;
   }
 
   return itens;
@@ -831,7 +853,7 @@ function extrairItensPaginasIlustradas(
   sinapiDoSelo: Record<string, SinapiPriceEntry>
 ): ServiceItem[] {
   const itens: ServiceItem[] = [];
-  for (let p = 1; p < endExclusive; p++) {
+  for (let p = 0; p < endExclusive; p++) {
     const page = pages[p];
     for (let i = 0; i < page.lines.length; i++) {
       const line = page.lines[i];
@@ -1004,12 +1026,13 @@ function extrairEventosComLegendas(
     // Capturar bloco de OBSERVAÇÕES se existir na página
     const obsIdx = page.lines.findIndex((l) => /^OBSERVA[ÇC][ÕO]ES$/i.test(l.text.trim()));
     if (obsIdx >= 0) {
-      observacoes = page.lines
+      const block = page.lines
         .slice(obsIdx + 1)
-        .filter((l) => !/P[ÁA]GINA\s+\d+/i.test(l.text))
+        .filter((l) => !/P[ÁA]GINA\s+\d+|QUADRO RESUMIDO DE SERVI[ÇC]OS/i.test(l.text))
         .map((l) => l.text)
         .join(' ')
         .trim();
+      observacoes = [observacoes, block].filter(Boolean).join(' ');
     }
   }
 
@@ -1346,10 +1369,7 @@ export async function processarLaudoPdf(
   );
 
   // 2) Localizar QUADRO RESUMIDO DE SERVIÇOS (evita duplicação com páginas ilustradas!)
-  const quadroIdx = pages.findIndex((p) =>
-    /QUADRO RESUMIDO DE SERVI[ÇC]OS\b/i.test(p.text) &&
-    !/EXTRAS|ADITIVOS/i.test(p.lines[0]?.text || '')
-  );
+  const quadroIdx = localizarQuadroPrincipal(pages.map(p => p.text));
 
   const itens =
     quadroIdx >= 0
@@ -1377,22 +1397,15 @@ export async function processarLaudoPdf(
     }
   }
 
-  let valorFinal = somaItens;
-  let auditoria = 'Conferido pela soma dos serviços tabulados.';
-  if (valorOficial > 0 && valorOficial <= TETO_ORCAMENTO_MORAR_BEM) {
-    if (Math.abs(valorOficial - somaItens) <= 0.1) {
-      valorFinal = valorOficial;
-      auditoria = `100% de paridade exata com o laudo (${itens.length} serviços).`;
-    } else if (somaItens > TETO_ORCAMENTO_MORAR_BEM || somaItens === 0) {
-      valorFinal = valorOficial;
-      auditoria = `Valor oficial do laudo restabelecido (R$ ${valorOficial.toFixed(2)}).`;
-    } else {
-      valorFinal = valorOficial;
-      auditoria = `Valor oficial do laudo identificado (${itens.length} serviços extraídos).`;
-    }
-  } else if (somaItens > TETO_ORCAMENTO_MORAR_BEM) {
-    valorFinal = Number((somaItens / 2).toFixed(2));
-    auditoria = 'Possível duplicação de itens no PDF detectada; revise os serviços.';
+  const valorFinal = valorOficial > 0 ? valorOficial : somaItens;
+  const diferencaQuadro = Number((somaItens - valorFinal).toFixed(2));
+  const countMatch = texto.match(/QUANTIDADE\s+DE\s+SERVI[ÇC]OS\s*(?:\(PRINCIPAIS\))?\s*:\s*(\d+)/i);
+  const quantidadeDeclarada = countMatch ? Number(countMatch[1]) : null;
+  let auditoria = diferencaQuadro === 0
+    ? `Soma do quadro igual ao total do laudo (${itens.length} serviços).`
+    : `Divergência entre soma do quadro e total do laudo: R$ ${diferencaQuadro.toFixed(2)}. Conferir sem alterar o valor declarado.`;
+  if (quantidadeDeclarada !== null && quantidadeDeclarada !== itens.length) {
+    auditoria += ` Leitura incompleta: ${itens.length} de ${quantidadeDeclarada} serviços.`;
   }
 
   // 4) Extrair áreas reais dos cômodos / WC a partir dos serviços e legendas do PDF
@@ -1420,14 +1433,8 @@ export async function processarLaudoPdf(
       : 'ausente';
 
   const saldoInicial = Number(Math.max(0, TETO_ORCAMENTO_MORAR_BEM - valorFinal).toFixed(2));
-  const complementos = gerarComplementosDentroDoTeto(
-    itens,
-    ambientes,
-    valorFinal,
-    TETO_ORCAMENTO_MORAR_BEM,
-    sinapiDoSelo,
-    diagnosticoWc
-  );
+  // Observations guide documentary suggestions. Missing measurements are not extra costs.
+  const complementos: ComplementItem[] = [];
 
   // Atualizar preços encontrados isoladamente no bucket do Selo correspondente
   const novosPrecos: SinapiPriceEntry[] = [];
@@ -1458,6 +1465,12 @@ export async function processarLaudoPdf(
   const unit: MorarBemUnit = {
     id: uid('mb'),
     nomeArquivoPdf: file.name,
+    leituraPdf: {
+      observacoes,
+      paginaObservacoes: pages.find(p => p.lines.some(l => /^OBSERVA[ÇC][ÕO]ES$/i.test(l.text.trim())))?.pageNum ?? null,
+      quantidadeDeclarada,
+      totalDeclarado: valorFinal,
+    },
     cabecalho: {
       selo,
       poligonal: normalizarPoligonal(hdr.poligonal || ''),
@@ -1575,6 +1588,7 @@ export function mesclarUnidadesMorarBem(
           ...nova,
           id: ex.id,
           createdAt: ex.createdAt,
+          complementos: ex.complementos.length > 0 ? ex.complementos : nova.complementos,
           osExcelSnapshot: nova.osExcelSnapshot || ex.osExcelSnapshot,
           wcAnaliseExcel: nova.wcAnaliseExcel || ex.wcAnaliseExcel,
           valorPago: nova.valorPago ?? ex.valorPago,
