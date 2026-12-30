@@ -925,7 +925,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                             className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
                               !r.hasPdf || !r.hasExcel
                                 ? 'text-[#C8B9AA]'
-                                : r.diferencaPdfExcel === 0
+                                : Math.abs(r.diferencaPdfExcel) <= 1.0
                                   ? 'text-[#2B7A4B]'
                                   : 'text-[#C97A16]'
                             }`}
@@ -1356,7 +1356,6 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
       <AdequacaoDrawer
         row={activeAdequacaoRow}
         sinapiBanco={db.sinapiBanco}
-        sinapiPorSelo={db.sinapiPorSelo}
         onClose={() => setAdequacaoRowId(null)}
         onSaveComplementos={handleSaveComplementos}
         onToast={onToast}

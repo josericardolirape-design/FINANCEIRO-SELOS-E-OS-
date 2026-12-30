@@ -521,8 +521,7 @@ export function normalizarChaveSelo(raw: string): string {
     .replace(/[^A-Z0-9]/g, '')
     .trim();
   if (!s) return 'GERAL';
-  const normalized = s.replace(/^Q(?=[A-Z0-9])/, '') || s;
-  return normalized.match(/^([A-Z]+)\d+$/)?.[1] || normalized;
+  return s.replace(/^Q(?=[A-Z0-9])/, '') || s;
 }
 
 /**

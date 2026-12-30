@@ -1,5 +1,4 @@
 import React from 'react';
-import { EmailAccess } from './EmailAccess';
 import {
   FileSpreadsheet,
   HardDrive,
@@ -86,7 +85,7 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-[#5E4B42]">
                     Diagnóstico sanitário e inferência de cerâmica no WC prontos para
-                    uso no celular. O acesso offline precisa do aplicativo publicado.
+                    uso no celular mesmo sem internet.
                   </p>
                 </div>
               </div>
@@ -111,15 +110,15 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                 <HardDrive className="h-5 w-5" />
               </div>
               <h2 className="mt-4 text-xl font-extrabold text-[#2D1B14]">
-                Conectar ao Lovable Cloud
+                Conectar ao Firebase Firestore
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#5E4B42]">
                 Ao entrar com sua conta Google, o aplicativo salva e sincroniza seus
                 laudos PDF extraídos, pesquisas de WC, medições de fios e lotes no{' '}
                 <strong className="font-semibold text-[#2D1B14]">
-                  Lovable Cloud
+                  Firebase Firestore
                 </strong>{' '}
-                com acesso privado por conta e cópia offline para computador e celular após entrar.
+                com cache offline para computador e celular.
               </p>
 
               <p className="mt-3 text-xs leading-relaxed text-[#857065]">
@@ -136,13 +135,12 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                 </div>
               )}
 
-              <EmailAccess />
               <div className="mt-6 flex flex-col gap-3">
                 <button
                   type="button"
                   onClick={onSignIn}
                   disabled={isSigningIn}
-                  className="gsi-material-button w-full" style={{borderColor:"#747775",color:"#1F1F1F",fontWeight:500,padding:"0 12px",gap:10}}
+                  className="gsi-material-button w-full"
                 >
                   <div className="gsi-material-button-icon">
                     <svg
@@ -170,7 +168,7 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                     </svg>
                   </div>
                   <span className="gsi-material-button-contents">
-                    {isSigningIn ? 'Conectando...' : 'Continuar com Google'}
+                    {isSigningIn ? 'Conectando...' : 'Sign in with Google'}
                   </span>
                 </button>
 
@@ -181,13 +179,12 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                 >
                   <span>
                     {hasLocalRecords
-                      ? 'Explorar sem entrar (temporário)'
-                      : 'Explorar sem entrar (temporário)'}
+                      ? 'Abrir banco salvo neste dispositivo'
+                      : 'Continuar em modo offline local'}
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mt-3 text-xs text-muted-foreground">Sem entrar, os dados são temporários. Entre para salvar em Lovable Cloud.</p>
             </div>
           </div>
         </div>

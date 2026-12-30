@@ -1,23 +1,34 @@
-import { supabase } from '@/integrations/supabase/client';
-import { lovable } from '@/integrations/lovable';
-import type { User as CloudUser } from '@supabase/supabase-js';
+import {
+  signInWithPopup,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  type User,
+} from 'firebase/auth';
+import { auth } from './firebase';
 
-export interface User { uid: string; email: string | null; displayName: string | null; emailVerified: boolean }
-export function adaptUser(user: CloudUser): User {
-  return { uid: user.id, email: user.email ?? null, displayName: user.user_metadata['full_name'] ?? null, emailVerified: Boolean(user.email_confirmed_at) };
-}
-export function initAuth(onSuccess?: (user: User) => void, onFailure?: () => void) {
-  const emit = (user: CloudUser | null) => user ? onSuccess?.(adaptUser(user)) : onFailure?.();
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => emit(session?.user ?? null));
-  void supabase.auth.getUser().then(({ data: current }) => emit(current.user));
-  return () => data.subscription.unsubscribe();
-}
-export async function googleSignIn(): Promise<{ user: User } | null> {
-  const result = await lovable.auth.signInWithOAuth('google', { redirect_uri: window.location.origin });
-  if (result.error) throw result.error;
-  if (result.redirected) return null;
-  const { data, error } = await supabase.auth.getUser();
-  if (error) throw error;
-  return data.user ? { user: adaptUser(data.user) } : null;
-}
-export async function googleSignOut() { const { error } = await supabase.auth.signOut(); if (error) throw error; }
+const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: 'select_account' });
+
+export { auth };
+
+export const initAuth = (
+  onAuthSuccess?: (user: User) => void,
+  onAuthFailure?: () => void
+) => {
+  return onAuthStateChanged(auth, (user: User | null) => {
+    if (user) {
+      onAuthSuccess?.(user);
+    } else {
+      onAuthFailure?.();
+    }
+  });
+};
+
+export const googleSignIn = async (): Promise<{ user: User } | null> => {
+  const result = await signInWithPopup(auth, provider);
+  return { user: result.user };
+};
+
+export const googleSignOut = async (): Promise<void> => {
+  await auth.signOut();
+};

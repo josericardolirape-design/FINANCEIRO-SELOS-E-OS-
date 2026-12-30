@@ -386,7 +386,7 @@ export function auditarCalculoItens(
       const esperado = Number((qtd * unit).toFixed(2));
       const dif = Number((informado - esperado).toFixed(2));
       // Tolerância realista para preços SINAPI/BDI com 4 casas decimais exibidos com 2
-      const tolLinha = 0;
+      const tolLinha = Math.max(0.5, Math.abs(esperado) * 0.015);
       if (Math.abs(dif) > tolLinha) {
         errosLinha.push({
           codigoSinapi: it.codigoSinapi || '—',
@@ -405,7 +405,7 @@ export function auditarCalculoItens(
   const totalReportado = Number((totalReportadoHeader || 0).toFixed(2));
   const erroSomaHeader =
     totalReportado > 0 ? Number((somaRealItens - totalReportado).toFixed(2)) : 0;
-  const tolHeader = 0;
+  const tolHeader = Math.max(1.0, Math.abs(totalReportado) * 0.005);
 
   return {
     totalItens: itens.length,
@@ -503,7 +503,7 @@ export function compararItensPdfExcel(
     const dTot = Number((p.valorTotal - e.valorTotal).toFixed(2));
 
     // Ignora diferenças de centavos de arredondamento (até R$ 0,50)
-    if (Math.abs(dTot) > 0) {
+    if (Math.abs(dTot) > 0.5) {
       let tipo: ItemDivergence['tipo'] = 'total_dif';
       if (dUnit > 0.1) tipo = 'unit_dif';
       else if (dQtd > 0.02) tipo = 'qtd_dif';

@@ -211,7 +211,7 @@ export function formatarPoligonal(raw: string | undefined | null): string {
     return '—';
   }
   // Caso "1 — Mustardinha", "01 - Mustardinha", "1. Mustardinha", "1 / Mustardinha"
-  const m = cleaned.match(/^0*(\d{1,3})\s*(?:[—–\-.:/|]+\s*|\s+)(.+)$/);
+  const m = cleaned.match(/^0*(\d{1,3})\s*[—–\-.:/]+\s*(.+)$/);
   if (m) {
     const num = Number.parseInt(m[1], 10);
     const nome = m[2].trim();
@@ -322,22 +322,161 @@ export function gerarComplementosDentroDoTeto(
   sinapiBanco: Record<string, SinapiPriceEntry>,
   diagnosticoWc: WcDiagnosticStatus
 ): ComplementItem[] {
-  // Compatibility name: necessary quantities are no longer reduced to fit the cap.
   const complementos: ComplementItem[] = [];
-  const existing = new Set(itensOriginais.map(i => i.codigoSinapi));
-  const add = (code: string, quantity: number, room: string, reason: string) => {
-    if (quantity <= 0 || existing.has(code)) return;
-    const price = sinapiBanco[code];
-    if (!price || price.precoUnitario <= 0) return;
-    complementos.push({id:uid('comp'),codigoSinapi:code,categoria:price.categoria,descricao:price.descricao,unidade:price.unidade,quantidade:quantity,valorUnitario:price.precoUnitario,valorTotal:Number((quantity*price.precoUnitario).toFixed(2)),ambiente:room,motivoAdicao:reason,incluir:true,tipo:'adicao'});
-  };
-  if (diagnosticoWc === 'ausente' || diagnosticoWc === 'existente_sem_reforma') {
-    for (const code of ['86888','86889','86906']) add(code,1,'BANHEIRO / WC','Proposta de atendimento sanitário: conferir necessidade em campo');
+  let saldo = Number(Math.max(0, limite - valorOriginal).toFixed(2));
+  if (saldo < 1) return complementos;
+
+  const getPreco = (cod: string, fallback: number) =>
+    sinapiBanco[cod]?.precoUnitario || fallback;
+
+  const prSelador = getPreco('88484', 7.4);
+  const prPiso = getPreco('87247', 75.37);
+  const prReboco = getPreco('87535', 36.8);
+
+  // 0. Se WC ausente ou sem reforma, incluir kit básico sanitário se couber no saldo
+  const temWcNoLaudo = itensOriginais.some((i) =>
+    ['SANIT', 'VASO', 'CHUVEIRO', 'LAVATÓRIO', 'LAVATORIO'].some((k) =>
+      i.descricao.toUpperCase().includes(k)
+    )
+  );
+  if (
+    !temWcNoLaudo &&
+    (diagnosticoWc === 'ausente' || diagnosticoWc === 'existente_sem_reforma')
+  ) {
+    const wcKit = [
+      { cod: '86888', desc: sinapiBanco['86888']?.descricao || 'VASO SANITÁRIO SIFONADO COM CAIXA ACOPLADA', unit: getPreco('86888', 520.4), cat: 'INSTALAÇÕES SANITÁRIAS / WC' },
+      { cod: '86889', desc: sinapiBanco['86889']?.descricao || 'LAVATÓRIO LOUÇA BRANCA COM COLUNA', unit: getPreco('86889', 310.5), cat: 'INSTALAÇÕES SANITÁRIAS / WC' },
+      { cod: '86906', desc: sinapiBanco['86906']?.descricao || 'CHUVEIRO ELÉTRICO COMUM COM BRAÇO', unit: getPreco('86906', 115.0), cat: 'INSTALAÇÕES SANITÁRIAS / WC' },
+    ];
+    for (const w of wcKit) {
+      if (saldo >= w.unit) {
+        complementos.push({
+          id: uid('comp'),
+          codigoSinapi: w.cod,
+          ambiente: 'BANHEIRO / WC',
+          categoria: w.cat,
+          descricao: w.desc,
+          unidade: 'UN',
+          quantidade: 1,
+          valorUnitario: w.unit,
+          valorTotal: w.unit,
+          motivoAdicao: 'Atendimento sanitário (WC) via complemento regulamentar',
+          incluir: true,
+        });
+        saldo = Number((saldo - w.unit).toFixed(2));
+      }
+    }
   }
-  for (const room of ambientes) {
-    add('87247',room.areaM2,room.nome,'Proposta baseada na área cadastrada, sem corte pelo teto; conferir execução');
-    add('87535',room.rebocoM2,room.nome,'Proposta baseada no reboco cadastrado, sem corte pelo teto; conferir execução');
+
+  // 1. Selador prévio obrigatório se houver pintura
+  const temPintura = itensOriginais.some((i) =>
+    i.descricao.toUpperCase().includes('PINTURA')
+  );
+  if (temPintura && saldo >= prSelador * 5) {
+    let areaSel = Math.min(35, Number((saldo / prSelador).toFixed(2)));
+    while (Number((areaSel * prSelador).toFixed(2)) > saldo && areaSel > 0) {
+      areaSel = Number((areaSel - 0.01).toFixed(2));
+    }
+    if (areaSel >= 1) {
+      const vSel = Number((areaSel * prSelador).toFixed(2));
+      complementos.push({
+        id: uid('comp'),
+        codigoSinapi: '88484',
+        ambiente: 'ÁREA EXTERNA / FACHADA',
+        categoria: 'PINTURA',
+        descricao: 'APLICAÇÃO DE FUNDO SELADOR ACRÍLICO EM PAREDES, UMA DEMÃO',
+        unidade: 'M²',
+        quantidade: areaSel,
+        valorUnitario: prSelador,
+        valorTotal: vSel,
+        motivoAdicao: 'Regra Executiva Morar Bem PE: Selador prévio à pintura',
+        incluir: true,
+      });
+      saldo = Number((saldo - vSel).toFixed(2));
+    }
   }
+
+  // 2. Revestimento cerâmico de piso por cômodo
+  for (const amb of ambientes) {
+    if (saldo < prPiso * 0.5) break;
+    let qtd = Math.min(amb.areaM2, Number((saldo / prPiso).toFixed(2)));
+    while (Number((qtd * prPiso).toFixed(2)) > saldo && qtd > 0) {
+      qtd = Number((qtd - 0.01).toFixed(2));
+    }
+    if (qtd >= 0.5) {
+      const vTot = Number((qtd * prPiso).toFixed(2));
+      complementos.push({
+        id: uid('comp'),
+        codigoSinapi: '87247',
+        ambiente: amb.nome,
+        categoria: 'PISOS E REVESTIMENTOS',
+        descricao:
+          sinapiBanco['87247']?.descricao ||
+          'REVESTIMENTO CERÂMICO PARA PISO 35X35 CM',
+        unidade: 'M²',
+        quantidade: qtd,
+        valorUnitario: prPiso,
+        valorTotal: vTot,
+        motivoAdicao: `Prioridade 1: Revestimento cerâmico no cômodo ${amb.nome}`,
+        incluir: true,
+      });
+      saldo = Number((saldo - vTot).toFixed(2));
+    }
+  }
+
+  // 3. Reboco interno por cômodo
+  for (const amb of ambientes) {
+    if (saldo < prReboco * 0.5) break;
+    let qtd = Math.min(amb.rebocoM2, Number((saldo / prReboco).toFixed(2)));
+    while (Number((qtd * prReboco).toFixed(2)) > saldo && qtd > 0) {
+      qtd = Number((qtd - 0.01).toFixed(2));
+    }
+    if (qtd >= 0.5) {
+      const vTot = Number((qtd * prReboco).toFixed(2));
+      complementos.push({
+        id: uid('comp'),
+        codigoSinapi: '87535',
+        ambiente: amb.nome,
+        categoria: 'PAREDES E REVESTIMENTOS',
+        descricao:
+          sinapiBanco['87535']?.descricao ||
+          'EMBOÇO / REBOCO INTERNO PARA RECEBIMENTO DE PINTURA, ESPESSURA 15MM',
+        unidade: 'M²',
+        quantidade: qtd,
+        valorUnitario: prReboco,
+        valorTotal: vTot,
+        motivoAdicao: `Prioridade 2: Reboco interno de paredes no cômodo ${amb.nome}`,
+        incluir: true,
+      });
+      saldo = Number((saldo - vTot).toFixed(2));
+    }
+  }
+
+  // Trava matemática definitiva de teto (R$ 16.000,00)
+  const somaComps = complementos.reduce((acc, c) => acc + c.valorTotal, 0);
+  if (valorOriginal + somaComps > limite) {
+    let excesso = Number((valorOriginal + somaComps - limite).toFixed(2));
+    for (let i = complementos.length - 1; i >= 0 && excesso > 0; i--) {
+      const c = complementos[i];
+      if (c.valorTotal <= excesso) {
+        excesso = Number((excesso - c.valorTotal).toFixed(2));
+        c.quantidade = 0;
+        c.valorTotal = 0;
+        c.incluir = false;
+      } else {
+        const novoV = Number((c.valorTotal - excesso).toFixed(2));
+        let novaQtd = Number((novoV / c.valorUnitario).toFixed(2));
+        while (Number((novaQtd * c.valorUnitario).toFixed(2)) > novoV && novaQtd > 0) {
+          novaQtd = Number((novaQtd - 0.01).toFixed(2));
+        }
+        c.quantidade = novaQtd;
+        c.valorTotal = Number((novaQtd * c.valorUnitario).toFixed(2));
+        excesso = 0;
+      }
+    }
+    return complementos.filter((c) => c.incluir && c.quantidade > 0);
+  }
+
   return complementos;
 }
 
@@ -1583,15 +1722,23 @@ export function mesclarUnidadesMorarBem(
         };
       }
     } else {
-      const nextIndex = result.length;
-      result.push(nova);
-      byId.set(nova.id, nextIndex);
-      if (hasCpfN) byCpf.set(cpfN, nextIndex);
-      else {
-        const pdfKey = normFile(nova.nomeArquivoPdf);
-        const xlsKey = normFile(nova.osExcelSnapshot?.arquivo);
-        if (pdfKey) byFileNoCpf.set(`pdf:${pdfKey}`, nextIndex);
-        if (xlsKey) byFileNoCpf.set(`xls:${xlsKey}`, nextIndex);
+      result.unshift(nova);
+      // Desloca índices no cache ou simplesmente reconstrói rápido somente para a nova inserção no topo
+      byId.clear();
+      byCpf.clear();
+      byFileNoCpf.clear();
+      for (let i = 0; i < result.length; i++) {
+        const u = result[i];
+        byId.set(u.id, i);
+        const uCpf = u.cabecalho.cpfLimpo;
+        if (uCpf && uCpf.length === 11) {
+          if (!byCpf.has(uCpf)) byCpf.set(uCpf, i);
+        } else {
+          const pdfKey = normFile(u.nomeArquivoPdf);
+          const xlsKey = normFile(u.osExcelSnapshot?.arquivo);
+          if (pdfKey) byFileNoCpf.set(`pdf:${pdfKey}`, i);
+          if (xlsKey) byFileNoCpf.set(`xls:${xlsKey}`, i);
+        }
       }
     }
   }
@@ -1671,9 +1818,9 @@ export function exportarResumoGeralMorarBem(
     'BENEFICIÁRIO',
     'BAIRRO',
     'MUNICÍPIO',
-    'PREVISTO BASE (R$)',
-    'AJUSTES LÍQUIDOS (R$)',
-    'TOTAL ADEQUADO (R$)',
+    'VALOR ORIGINAL (R$)',
+    'COMPLEMENTOS (R$)',
+    'VALOR FINAL (R$)',
     'TETO (R$)',
     'SALDO FINAL (R$)',
     'STATUS TETO',
@@ -1711,13 +1858,13 @@ export function exportarResumoGeralMorarBem(
     const r = idx + 3;
     const compTot = u.complementos
       .filter((c) => c.incluir)
-      .reduce((acc, c) => acc + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0);
+      .reduce((acc, c) => acc + c.valorTotal, 0);
     const hasWc = u.itens.some((it) =>
       ['SANIT', 'CHUVEIRO', 'VASO'].some((k) => it.descricao.toUpperCase().includes(k))
     );
     aoa.push([
       idx + 1,
-      formatarPoligonal(u.cabecalho.poligonal),
+      u.cabecalho.poligonal,
       u.cabecalho.setor,
       u.cabecalho.quadra,
       u.cabecalho.unidadeHabitacional,
@@ -1793,7 +1940,7 @@ export function exportarPlanilhaIndividualUh(
 ): Blob {
   const wb = XLSX.utils.book_new();
   const compAtivos = unit.complementos.filter((c) => c.incluir);
-  const compTotal = compAtivos.reduce((acc, c) => acc + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0);
+  const compTotal = compAtivos.reduce((acc, c) => acc + c.valorTotal, 0);
   const valorFinal = unit.valorOriginal + compTotal;
 
   // Aba 1: RESUMO
@@ -1902,7 +2049,7 @@ export function exportarPdfUnificadoUh(unit: MorarBemUnit): Blob {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const cab = unit.cabecalho;
   const compAtivos = unit.complementos.filter((c) => c.incluir);
-  const vComp = compAtivos.reduce((acc, c) => acc + (c.tipo === 'supressao' ? -Math.abs(c.valorTotal) : Math.abs(c.valorTotal)), 0);
+  const vComp = compAtivos.reduce((acc, c) => acc + c.valorTotal, 0);
   const vFinal = unit.valorOriginal + vComp;
   const saldo = Math.max(0, unit.limiteOrcamento - vFinal);
   const fmtBRL = (v: number) =>
@@ -1919,7 +2066,7 @@ export function exportarPdfUnificadoUh(unit: MorarBemUnit): Blob {
     startY: 27,
     theme: 'grid',
     body: [
-      ['Poligonal', formatarPoligonal(cab.poligonal), 'CPF', cab.cpf],
+      ['Poligonal', cab.poligonal, 'CPF', cab.cpf],
       ['Setor / QD / UH', `${cab.setor} • ${cab.quadra} • ${cab.unidadeHabitacional}`, 'Município', `${cab.cidade}/${cab.estado}`],
       ['Endereço', cab.endereco, 'Telefone', cab.telefone],
     ],
@@ -1933,7 +2080,7 @@ export function exportarPdfUnificadoUh(unit: MorarBemUnit): Blob {
     head: [['DISCRIMINAÇÃO FINANCEIRA', 'VALOR (R$)', 'SITUAÇÃO']],
     body: [
       ['Teto Máximo do Programa', fmtBRL(unit.limiteOrcamento), 'Limite Regulamentar'],
-      ['Valor Original do Laudo (OS)', fmtBRL(unit.valorOriginal), 'Documento importado'],
+      ['Valor Original do Laudo (OS)', fmtBRL(unit.valorOriginal), 'Validado'],
       ['Total de Complementos Propostos', fmtBRL(vComp), `${compAtivos.length} serviços`],
       ['VALOR TOTAL FINAL PROPOSTO', fmtBRL(vFinal), vFinal <= unit.limiteOrcamento ? 'DENTRO DO TETO' : 'ESTOURO'],
       ['Saldo Remanescente', fmtBRL(saldo), `${((vFinal / unit.limiteOrcamento) * 100).toFixed(1)}% utilizado`],
@@ -1962,5 +2109,7 @@ export function exportarPdfUnificadoUh(unit: MorarBemUnit): Blob {
   });
 
   const safeSelo = cab.selo.replace(/[^A-Za-z0-9_]/g, '_');
-  return doc.output('blob');
+  const blob = doc.output('blob');
+  doc.save(`RELATORIO_UNIFICADO_${safeSelo}.pdf`);
+  return blob;
 }

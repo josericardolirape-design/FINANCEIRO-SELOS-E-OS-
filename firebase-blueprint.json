@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "UserRoot": {
+      "title": "UserRoot",
+      "description": "Documento raiz do usuário com parâmetros globais do programa (teto, fórmula de fios) e portão mestre para as subcoleções.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário proprietário autenticado.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tetoPrograma": {
+          "type": "number",
+          "description": "Teto financeiro padrão do programa (ex: 16200)."
+        },
+        "wireFormula": {
+          "type": "object",
+          "description": "Parâmetros geométricos e de calibração K/b para cálculo de fios elétricos."
+        },
+        "sinapiBancoCount": {
+          "type": "number",
+          "description": "Quantidade total de códigos no banco SINAPI global."
+        },
+        "lastModified": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "tetoPrograma", "wireFormula", "sinapiBancoCount", "lastModified", "createdAt", "updatedAt"]
+    },
+    "MorarBemUnitDoc": {
+      "title": "MorarBemUnitDoc",
+      "description": "Unidade Habitacional / laudo PDF extraído em JSON estruturado, incluindo auditoria Excel OS (osExcelSnapshot) e valorPago (sem PDF bruto e sem imagem base64).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "selo": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "cpfLimpo": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "valorOriginal": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "object",
+          "description": "Dados completos da UH (cabeçalho, itens, complementos, ambientes, fiosPlanilha, croquiOcr, wcAnaliseExcel)."
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "selo", "cpfLimpo", "valorOriginal", "unit", "contentHash", "createdAt", "updatedAt"]
+    },
+    "WcSurveyDoc": {
+      "title": "WcSurveyDoc",
+      "description": "Registro individual de vistoria/pesquisa de WC com foco em cerâmica no WC.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seloUh": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "survey": {
+          "type": "object"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "seloUh", "survey", "contentHash", "createdAt", "updatedAt"]
+    },
+    "WireMeasurementDoc": {
+      "title": "WireMeasurementDoc",
+      "description": "Medição histórica orçado x executado de fios elétricos para calibração K/b.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seloUh": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "measurement": {
+          "type": "object"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "seloUh", "measurement", "contentHash", "createdAt", "updatedAt"]
+    },
+    "SinapiSeloDoc": {
+      "title": "SinapiSeloDoc",
+      "description": "Dicionário de preços unitários SINAPI isolado por Selo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seloKey": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "entries": {
+          "type": "object"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "seloKey", "entries", "contentHash", "createdAt", "updatedAt"]
+    },
+    "SinapiBancoBatchDoc": {
+      "title": "SinapiBancoBatchDoc",
+      "description": "Lote particionado do banco SINAPI global (até 200 códigos por documento).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "batchIndex": {
+          "type": "number"
+        },
+        "entries": {
+          "type": "object"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "batchIndex", "entries", "contentHash", "createdAt", "updatedAt"]
+    },
+    "SelosBatchDoc": {
+      "title": "SelosBatchDoc",
+      "description": "Lote particionado de registros do Projeto Valores Selos (até 500 itens por documento).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "batchIndex": {
+          "type": "number"
+        },
+        "recordCount": {
+          "type": "number"
+        },
+        "records": {
+          "type": "array"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "batchIndex", "recordCount", "records", "contentHash", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserRoot" },
+      "description": "Documento mestre do usuário com parâmetros globais do sistema."
+    },
+    "/users/{userId}/morarBemUnits/{unitId}": {
+      "schema": { "$ref": "#/entities/MorarBemUnitDoc" },
+      "description": "Um documento por UH/laudo PDF extraído do Morar Bem PE."
+    },
+    "/users/{userId}/wcSurveys/{surveyId}": {
+      "schema": { "$ref": "#/entities/WcSurveyDoc" },
+      "description": "Vistorias e diagnósticos de cerâmica no WC."
+    },
+    "/users/{userId}/wireMeasurements/{measurementId}": {
+      "schema": { "$ref": "#/entities/WireMeasurementDoc" },
+      "description": "Histórico de medições de fios elétricos para calibração."
+    },
+    "/users/{userId}/sinapiPorSelo/{seloKey}": {
+      "schema": { "$ref": "#/entities/SinapiSeloDoc" },
+      "description": "Tabela de preços SINAPI isolada por Selo."
+    },
+    "/users/{userId}/sinapiBancoBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/SinapiBancoBatchDoc" },
+      "description": "Lotes particionados do banco global SINAPI."
+    },
+    "/users/{userId}/selosBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/SelosBatchDoc" },
+      "description": "Lotes particionados da planilha Valores Selos."
+    }
+  }
+}

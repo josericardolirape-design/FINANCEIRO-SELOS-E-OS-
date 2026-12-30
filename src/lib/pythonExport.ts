@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-TETO_ORCAMENTO_MORAR_BEM = ${Number(db.tetoPrograma || 16200).toFixed(2)}
+TETO_ORCAMENTO_MORAR_BEM = 16000.0
 
 # Parâmetros ativos exportados da plataforma (atualize após nova calibração)
 PARAMETROS_FIOS_PADRAO: Dict[str, float] = {
