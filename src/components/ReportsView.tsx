@@ -219,6 +219,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
         </div>
       </div>
 
+      {/* 0. Resumo Financeiro Geral */}
+      <section className="border border-[#E8DFD3] bg-white shadow-[0_10px_30px_rgba(61,43,31,0.08)]">
+        <div className="border-b border-[#E8DFD3] px-4 py-3">
+          <h2 className="text-sm font-bold text-[#2D1B14]">Resumo Financeiro Geral</h2>
+          <p className="mt-1 text-[11px] text-[#857065]">Consolidado financeiro (orçado x medido x saldo) — foco em valores, não só contagem.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-5">
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Orçado total</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{formatCurrencyBRL(municipioTotais.orcado)}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Medido total</div><div className="mt-1 font-mono text-lg font-bold text-[#2B7A4B]">{formatCurrencyBRL(municipioTotais.medido)}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Saldo (Orçado−Medido)</div><div className="mt-1 font-mono text-lg font-bold text-[#B85C3C]">{formatCurrencyBRL(municipioTotais.saldo)}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">% Medido</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{municipioTotais.orcado > 0 ? `${((municipioTotais.medido / municipioTotais.orcado) * 100).toFixed(1)}%` : '0,0%'}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Registros</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{municipioTotais.registros}</div></div>
+        </div>
+      </section>
+
       {/* 1. Resumo Financeiro por Município */}
       <section className="rounded-2xl border border-[#E8DFD3] bg-white">
         <div className="border-b border-[#E8DFD3] px-4 py-3">
