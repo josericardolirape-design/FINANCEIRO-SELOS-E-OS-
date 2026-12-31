@@ -5,6 +5,7 @@ import { formatCurrencyBRL } from '../lib/db';
 import { exportarSelosExcel } from '../lib/selosEngine';
 import { exportarResumoGeralMorarBem } from '../lib/morarBemEngine';
 import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
+import { buildAuditedDataset, exportarResumoAuditoriaLgpd } from '../lib/auditRules';
 import { OS_SERVICE_META } from '../lib/osAuditEngine';
 import {
   analisarCalibracaoHistorica,
@@ -193,6 +194,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
           >
             <Download className="h-3.5 w-3.5" />
             <span>Morar Bem XLSX</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                const cruz = gerarCruzamentoCompleto(db, db.tetoPrograma || 16200) as any;
+                const rows = Array.isArray(cruz) ? cruz : cruz?.rows || [];
+                if (!rows.length) { onToast('Sem dados para auditoria PDF×Excel.', 'info'); return; }
+                const { audited, summary } = buildAuditedDataset(rows);
+                exportarResumoAuditoriaLgpd(audited, summary);
+                onToast('Resumo Financeiro PDF×Excel (LGPD) exportado.', 'ok');
+              } catch (e: any) {
+                onToast(e?.message || 'Falha ao exportar auditoria.', 'err');
+              }
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#C89B3C] bg-[#FFF9ED] px-3 text-xs font-semibold text-[#6B4F1D] hover:bg-[#FFF2D6]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Auditoria PDF×Excel (R$)</span>
           </button>
           <button
             type="button"
