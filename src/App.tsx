@@ -3,13 +3,14 @@ import {
   LayoutDashboard,
   FolderOpen,
   Layers,
-  Table2,
   Cloud,
   CheckCircle2,
   AlertCircle,
   Info,
   X,
+  FileSearch,
   MapPin,
+  Table2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -31,6 +32,7 @@ import {
 } from './lib/db';
 import { mesclarUnidadesMorarBem } from './lib/morarBemEngine';
 import { mesclarPoligonaisAutomaticamente } from './lib/poligonalHelper';
+import type { AuditStatus } from './lib/auditRules';
 import {
   formatFirestoreErrorMessage,
   testConnection,
@@ -44,8 +46,8 @@ import {
 import { googleSignIn, googleSignOut, initAuth } from './lib/googleAuth';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { hasAutoSyncData } from './lib/autoSyncPolicy';
-import { FinancialTable } from './components/FinancialTable';
-import { DashboardView } from './components/DashboardView';
+import { PainelFinanceiroView } from './components/PainelFinanceiroView';
+import { AuditoriaCpfView } from './components/AuditoriaCpfView';
 import {
   BibliotecaView,
   type BibliotecaTab,
@@ -62,35 +64,36 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 
+/** Menu lateral desktop: exatamente 5 itens conforme especificação clean/lean. */
 const NAV_ITEMS: Array<{
   id: AppRoute;
   label: string;
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Análise Financeira', shortLabel: 'Início', icon: LayoutDashboard },
-  { id: 'biblioteca', label: 'Biblioteca', shortLabel: 'Arquivos', icon: FolderOpen },
-  { id: 'poligonais', label: 'Poligonais', shortLabel: 'Polig.', icon: MapPin },
-  { id: 'quantitativos', label: 'Quantitativos', shortLabel: 'Serviços', icon: Layers },
-  { id: 'relatorios', label: 'Relatórios', shortLabel: 'Relat.', icon: Table2 },
-  { id: 'sync', label: 'Nuvem', shortLabel: 'Nuvem', icon: Cloud },
+  { id: 'dashboard', label: 'Painel Financeiro', shortLabel: 'Painel', icon: LayoutDashboard },
+  { id: 'biblioteca', label: 'Importar Arquivos', shortLabel: 'Arquivos', icon: FolderOpen },
+  { id: 'auditoria', label: 'Auditoria PDF × Excel', shortLabel: 'Auditoria', icon: FileSearch },
+  { id: 'quantitativos', label: 'Quantitativos & WC', shortLabel: 'Quant.', icon: Layers },
+  { id: 'sync', label: 'Nuvem/Config', shortLabel: 'Nuvem', icon: Cloud },
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
-  dashboard: 'Análise Financeira & Auditoria OS',
-  biblioteca: 'Biblioteca de Arquivos & Laudos',
-  poligonais: 'Cadastro de Poligonais & Equipe',
-  cruzamento: 'Análise Financeira & Auditoria OS',
-  quantitativos: 'Quantitativos de Serviços',
+  dashboard: 'Auditoria Financeira PDF × Excel',
+  cruzamento: 'Auditoria Financeira PDF × Excel',
+  biblioteca: 'Importar Arquivos',
+  auditoria: 'Auditoria Financeira PDF × Excel',
+  quantitativos: 'Quantitativos & WC',
+  poligonais: 'Poligonais & Equipe',
   relatorios: 'Relatórios Comparativos',
-  sync: 'Nuvem & Backup',
+  sync: 'Nuvem/Config',
 };
 
+/** Barra inferior mobile: exatamente 4 abas. */
 const MOBILE_BOTTOM_TABS: AppRoute[] = [
   'dashboard',
   'biblioteca',
-  'poligonais',
-  'quantitativos',
+  'auditoria',
   'sync',
 ];
 
@@ -100,7 +103,7 @@ interface ToastState {
 }
 
 export default function App() {
-  const [showOverview, setShowOverview] = useState(false);
+  const [auditoriaStatusFilter, setAuditoriaStatusFilter] = useState<AuditStatus | 'TODOS'>('TODOS');
   const [db, setDb] = useState<AppDatabase>(() => createEmptyDatabase());
   const [dbReady, setDbReady] = useState(false);
 
@@ -113,7 +116,7 @@ export default function App() {
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [bibliotecaTab, setBibliotecaTab] = useState<BibliotecaTab>('uploads');
-  const [quantTab, setQuantTab] = useState<QuantitativosTab>('servicos');
+  const [quantTab, setQuantTab] = useState<QuantitativosTab>('resumo8');
   const [activeWireUnitId, setActiveWireUnitId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [cloudSync, setCloudSync] = useState<{
@@ -587,7 +590,9 @@ export default function App() {
 
           <nav className="flex-1 space-y-1 p-3" aria-label="Navegação principal">
             {NAV_ITEMS.map((item) => {
-              const active = route === item.id;
+              const active =
+                route === item.id ||
+                (item.id === 'dashboard' && route === 'cruzamento');
               return (
                 <button
                   key={item.id}
@@ -662,99 +667,25 @@ export default function App() {
 
           {/* Main Content */}
           <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 pb-24 sm:px-6 lg:py-6 lg:pb-10">
-            {((route === 'dashboard' && !showOverview) || route === 'cruzamento') && (
-              <FinancialTable
+            {(route === 'dashboard' || route === 'cruzamento') && (
+              <PainelFinanceiroView
                 db={db}
-                onChange={setDb}
-                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
-                  setDb((prev) => ({
-                    ...prev,
-                    tetoPrograma: novoTeto,
-                    morarBemUnits: aplicarNasUhs
-                      ? prev.morarBemUnits.map((u) => ({
-                          ...u,
-                          limiteOrcamento: novoTeto,
-                          saldoInicial: Number(
-                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
-                          ),
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      : prev.morarBemUnits,
-                    lastModified: new Date().toISOString(),
-                  }));
+                onOpenAuditoria={(st) => {
+                  setAuditoriaStatusFilter(st || 'TODOS');
+                  setRoute('auditoria');
                 }}
-                onOpenBiblioteca={() => {
+                onOpenImportar={() => {
                   setBibliotecaTab('uploads');
                   setRoute('biblioteca');
-                }}
-                onOpenOverview={() => {
-                  setRoute('dashboard');
-                  setShowOverview(true);
                 }}
                 onToast={showToast}
               />
             )}
-            {route === 'dashboard' && showOverview && (<button type="button" onClick={() => setShowOverview(false)} className="mb-4 rounded-lg border border-[#E0D3C3] px-3 py-2 text-sm">Voltar à planilha financeira</button>)}
-            {route === 'dashboard' && showOverview && (
-              <DashboardView
+            {route === 'auditoria' && (
+              <AuditoriaCpfView
                 db={db}
-                onNavigate={setRoute}
-                isCloudConnected={Boolean(user)}
-                onChangeTetoPrograma={(novoTeto, aplicarNasUhs) => {
-                  setDb((prev) => ({
-                    ...prev,
-                    tetoPrograma: novoTeto,
-                    morarBemUnits: aplicarNasUhs
-                      ? prev.morarBemUnits.map((u) => ({
-                          ...u,
-                          limiteOrcamento: novoTeto,
-                          saldoInicial: Number(
-                            Math.max(0, novoTeto - u.valorOriginal).toFixed(2)
-                          ),
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      : prev.morarBemUnits,
-                    lastModified: new Date().toISOString(),
-                  }));
-                }}
-                onBatchImport={({
-                  selosRecords,
-                  morarBemUnits,
-                  sinapiBanco,
-                  sinapiPorSelo,
-                }) => {
-                  setDb((prev) => {
-                    const mergedSelos =
-                      selosRecords.length > 0
-                        ? (() => {
-                            const map = new Map<string, SelosRecord>();
-                            const keyOf = (r: SelosRecord) => {
-                              const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
-                              if (cpf.length === 11) return `cpf:${cpf}`;
-                              return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
-                            };
-                            for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
-                            for (const n of selosRecords) {
-                              const k = keyOf(n);
-                              const ex = map.get(k);
-                              map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
-                            }
-                            return Array.from(map.values());
-                          })()
-                        : prev.selosRecords;
-                    return {
-                      ...prev,
-                      selosRecords: mergedSelos,
-                      morarBemUnits:
-                        morarBemUnits.length > 0
-                          ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                          : prev.morarBemUnits,
-                      sinapiBanco,
-                      sinapiPorSelo,
-                      lastModified: new Date().toISOString(),
-                    };
-                  });
-                }}
+                initialStatus={auditoriaStatusFilter}
+                onChange={setDb}
                 onToast={showToast}
               />
             )}
@@ -826,8 +757,8 @@ export default function App() {
                 }}
                 onLinkToSelos={handleLinkUnitToSelos}
                 onGoToAudit={() => {
-                  setShowOverview(false);
-                  setRoute('dashboard');
+                  setAuditoriaStatusFilter('TODOS');
+                  setRoute('auditoria');
                 }}
                 onToast={showToast}
               />
@@ -865,30 +796,51 @@ export default function App() {
               <ReportsView db={db} onToast={showToast} />
             )}
             {route === 'sync' && (
-              <SyncView
-                db={db}
-                user={user}
-                cloudSync={cloudSync}
-                onSignIn={handleLogin}
-                onSignOut={handleLogout}
-                onPushFirestore={handlePushFirestore}
-                onPullFirestore={handlePullFirestore}
-                onReplaceDb={(next) => setDb(next)}
-                onToast={showToast}
-              />
+              <div className="space-y-6">
+                <div className="flex flex-wrap gap-2 rounded-2xl border border-[#E8DFD3] bg-white p-4">
+                  <button
+                    type="button"
+                    onClick={() => setRoute('poligonais')}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-4 text-xs font-bold text-[#2D1B14] hover:bg-[#F3E9DC]"
+                  >
+                    <MapPin className="h-4 w-4 text-[#D94826]" />
+                    <span>Cadastro de Poligonais &amp; Equipe</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoute('relatorios')}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-4 text-xs font-bold text-[#2D1B14] hover:bg-[#F3E9DC]"
+                  >
+                    <Table2 className="h-4 w-4 text-[#2B7A4B]" />
+                    <span>Relatórios Comparativos</span>
+                  </button>
+                </div>
+                <SyncView
+                  db={db}
+                  user={user}
+                  cloudSync={cloudSync}
+                  onSignIn={handleLogin}
+                  onSignOut={handleLogout}
+                  onPushFirestore={handlePushFirestore}
+                  onPullFirestore={handlePullFirestore}
+                  onReplaceDb={(next) => setDb(next)}
+                  onToast={showToast}
+                />
+              </div>
             )}
           </main>
         </div>
       </div>
 
-      {/* Mobile Fixed Bottom Tab Bar (thumb-zone, <= 15% viewport height with header) */}
+      {/* Mobile Fixed Bottom Tab Bar (exatamente 4 abas) */}
       <nav
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md pb-safe lg:hidden"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md pb-safe lg:hidden"
         aria-label="Navegação inferior"
       >
         {MOBILE_BOTTOM_TABS.map((id) => {
           const item = NAV_ITEMS.find((n) => n.id === id)!;
-          const active = route === id;
+          const active =
+            route === id || (id === 'dashboard' && route === 'cruzamento');
           return (
             <button
               key={id}

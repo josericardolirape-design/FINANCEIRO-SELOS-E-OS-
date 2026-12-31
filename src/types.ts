@@ -1,6 +1,7 @@
 export type AppRoute =
   | 'dashboard'
   | 'biblioteca'
+  | 'auditoria'
   | 'poligonais'
   | 'cruzamento'
   | 'quantitativos'

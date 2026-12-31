@@ -248,8 +248,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     const { uniqueFiles, skippedInBatch, skippedExisting } =
       filtrarArquivosDuplicados(rawFiles, existingKeys);
     const skippedNames = [
-      ...skippedInBatch.map((s) => `${s.name} (versão/cópia de ${s.keptName})`),
-      ...skippedExisting.map((s) => `${s.name} (já importado)`),
+      ...skippedInBatch.map((s) =>
+        s.reason === 'SEM_ARQUIVO_CANONICO'
+          ? `${s.name} [SEM_ARQUIVO_CANONICO]`
+          : s.reason === 'DUPLICADO_CANONICO_SUPERADO'
+            ? `${s.name} [CANÔNICO_SUPERADO por ${s.keptName}]`
+            : `${s.name} [DUPLICADO_POR_VERSAO · mantido ${s.keptName}]`
+      ),
+      ...skippedExisting.map((s) => `${s.name} [JA_IMPORTADO]`),
     ];
     return {
       toProcess: uniqueFiles,
@@ -889,7 +895,45 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     ).length;
     const totalSelos = db.selosRecords.length;
     const selosComPreco = Object.keys(db.sinapiPorSelo || {}).length;
-    return { totalPdfs, totalUnits, comOsExcel, comErroSoma, totalSelos, selosComPreco };
+
+    const selosCpfs = new Set(
+      db.selosRecords
+        .map((r) => (r.cpfLimpo || '').replace(/\D/g, ''))
+        .filter((c) => c.length === 11)
+    );
+    const pdfCpfs = new Set(
+      db.morarBemUnits
+        .filter((u) => Boolean(u.nomeArquivoPdf))
+        .map((u) => (u.cabecalho.cpfLimpo || '').replace(/\D/g, ''))
+        .filter((c) => c.length === 11)
+    );
+    let ausenteNoExcel = 0;
+    for (const u of db.morarBemUnits) {
+      if (!u.nomeArquivoPdf) continue;
+      const cpf = (u.cabecalho.cpfLimpo || '').replace(/\D/g, '');
+      const hasExcel = Boolean(u.osExcelSnapshot) || (cpf.length === 11 && selosCpfs.has(cpf));
+      if (!hasExcel) ausenteNoExcel += 1;
+    }
+    let ausenteNoPdf = 0;
+    for (const u of db.morarBemUnits) {
+      if (!u.nomeArquivoPdf && u.osExcelSnapshot) ausenteNoPdf += 1;
+    }
+    for (const r of db.selosRecords) {
+      const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
+      if (cpf.length === 11 && !pdfCpfs.has(cpf)) ausenteNoPdf += 1;
+    }
+
+    return {
+      totalPdfs,
+      totalUnits,
+      comOsExcel,
+      comErroSoma,
+      totalSelos,
+      selosComPreco,
+      ausenteNoExcel,
+      ausenteNoPdf,
+      orfaosTotal: ausenteNoExcel + ausenteNoPdf,
+    };
   }, [db.morarBemUnits, db.selosRecords, db.sinapiPorSelo]);
 
   const filteredUnits = useMemo(() => {
@@ -924,10 +968,10 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-[#857065]">
-            Envie pastas ou arquivos aqui — o sistema vincula pelo CPF e bloqueia duplicados
+            Área única de upload (Excel + PDF) · chave única CPF · bloqueio automático de versões
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
-            Biblioteca de Arquivos & Laudos
+            Importar Arquivos
           </h1>
         </div>
 
@@ -1047,6 +1091,39 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             }}
             {...(FOLDER_INPUT_ATTRS as React.InputHTMLAttributes<HTMLInputElement>)}
           />
+
+          {/* Contadores obrigatórios: Lidos · Bloqueados (duplicados) · Órfãos */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-semibold text-[#857065]">Lidos</p>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#1F5A37] tabular-nums">
+                {stats.totalPdfs + stats.comOsExcel + stats.totalSelos}
+              </p>
+              <p className="mt-1 text-[11px] text-[#857065]">
+                {stats.totalPdfs} PDF · {stats.comOsExcel} OS Excel · {stats.totalSelos} Selos
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-semibold text-[#857065]">
+                Bloqueados (duplicados)
+              </p>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#9A5B0C] tabular-nums">
+                {progress?.duplicates ?? 0}
+              </p>
+              <p className="mt-1 text-[11px] text-[#857065]">
+                No último lote (cópias, versões e sem canônico)
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+              <p className="text-xs font-semibold text-[#857065]">Órfãos</p>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#2D1B14] tabular-nums">
+                {stats.orfaosTotal}
+              </p>
+              <p className="mt-1 text-[11px] text-[#857065]">
+                {stats.ausenteNoExcel} AUSENTE_NO_EXCEL · {stats.ausenteNoPdf} AUSENTE_NO_PDF
+              </p>
+            </div>
+          </div>
 
           {/* Proteção anti-duplicados / versões (1), (2) */}
           <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">

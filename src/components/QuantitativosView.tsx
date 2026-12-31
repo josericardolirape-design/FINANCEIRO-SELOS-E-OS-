@@ -23,11 +23,13 @@ import { formatCurrencyBRL } from '../lib/db';
 import { gerarCruzamentoCompleto } from '../lib/reconciliationEngine';
 import { OS_SERVICE_META } from '../lib/osAuditEngine';
 import { formatarSeloUhCodigo } from '../lib/morarBemEngine';
+import { mascararCpf } from '../lib/auditRules';
+import { QuantitativosWcView } from './QuantitativosWcView';
 import { WireCalculatorView } from './WireCalculatorView';
 import { WcSurveyView } from './WcSurveyView';
 import { ScrollableTable } from './ScrollableTable';
 
-export type QuantitativosTab = 'servicos' | 'fios' | 'wc';
+export type QuantitativosTab = 'resumo8' | 'servicos' | 'fios' | 'wc';
 
 interface QuantitativosViewProps {
   db: AppDatabase;
@@ -46,7 +48,7 @@ const ORDERED_CATEGORIES = (
 
 export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   db,
-  initialTab = 'servicos',
+  initialTab = 'resumo8',
   activeWireUnitId,
   onChangeFormula,
   onChangeHistory,
@@ -233,19 +235,20 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-[#857065]">
-            Selos um abaixo do outro e atividades em colunas como no Excel · clique em uma linha para abrir a memória
+            8 serviços básicos · catálogo por selo (VIGENTE/SUPRIMIDO) · decisão WC literal
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
-            Quantitativos de Serviços
+            Quantitativos &amp; WC
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E8DFD3] bg-white p-1 self-start lg:self-auto">
           {(
             [
+              ['resumo8', '8 Serviços & WC', Layers],
               ['servicos', 'Matriz por Selo', Layers],
               ['fios', 'Fios Elétricos', Ruler],
-              ['wc', 'WC & Cerâmica', Bath],
+              ['wc', 'Vistoria WC', Bath],
             ] as Array<[QuantitativosTab, string, React.FC<{ className?: string }>]>
           ).map(([id, label, Icon]) => (
             <button
@@ -264,6 +267,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           ))}
         </div>
       </div>
+
+      {tab === 'resumo8' && <QuantitativosWcView db={db} />}
 
       {tab === 'servicos' && (
         <div className="space-y-4">
@@ -400,7 +405,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                                 {formatarSeloUhCodigo(r.selo, r.uh)}
                               </p>
                               <p className="font-mono text-[10px] text-[#857065]">
-                                {r.cpf}
+                                {mascararCpf(r.cpfLimpo || r.cpf)}
                               </p>
                             </td>
                             <td className="border-r border-[#EFE7DC] px-3 py-2 font-medium text-[#231611] max-w-[165px] truncate">
@@ -806,7 +811,7 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
                             {formatarSeloUhCodigo(r.selo, r.uh)}
                           </p>
                           <p className="font-mono text-[10px] text-[#857065]">
-                            {r.cpf}
+                            {mascararCpf(r.cpfLimpo || r.cpf)}
                           </p>
                         </td>
                         <td
