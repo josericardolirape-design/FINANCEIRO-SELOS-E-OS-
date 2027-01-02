@@ -264,6 +264,92 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAuditoriaOsDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'cpf',
+          'selo',
+          'laudo',
+          'titular',
+          'poligonal',
+          'municipio',
+          'parTipo',
+          'valorExcel',
+          'valorPdf',
+          'hasExcel',
+          'hasPdf',
+          'diferenca',
+          'valorPago',
+          'tetoPadrao',
+          'status',
+          'statusLabel',
+          'motivoAlerta',
+          'observacoesPdf',
+          'divergenciasUnitarioCount',
+          'servicosFaltantes',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'cpf',
+          'selo',
+          'laudo',
+          'titular',
+          'poligonal',
+          'municipio',
+          'parTipo',
+          'valorExcel',
+          'valorPdf',
+          'hasExcel',
+          'hasPdf',
+          'diferenca',
+          'valorPago',
+          'tetoPadrao',
+          'status',
+          'statusLabel',
+          'motivoAlerta',
+          'observacoesPdf',
+          'divergenciasUnitarioCount',
+          'servicosFaltantes',
+          'contentHash',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.cpf is string
+        && data.cpf.size() == 11
+        && data.cpf.matches('^[0-9]{11}$')
+        && isValidString(data.selo, 64)
+        && isValidString(data.laudo, 80)
+        && isValidString(data.titular, 200)
+        && isValidString(data.poligonal, 160)
+        && isValidString(data.municipio, 120)
+        && data.parTipo is string
+        && data.parTipo in ['PAR_COMPLETO', 'SO_PDF', 'SO_EXCEL']
+        && isValidNumber(data.valorExcel, 0, 10000000)
+        && isValidNumber(data.valorPdf, 0, 10000000)
+        && data.hasExcel is bool
+        && data.hasPdf is bool
+        && isValidNumber(data.diferenca, -10000000, 10000000)
+        && isValidNumber(data.valorPago, 0, 10000000)
+        && isValidNumber(data.tetoPadrao, 0, 10000000)
+        && data.status is string
+        && data.status in ['VERDE', 'VERMELHO', 'AMARELO']
+        && isValidString(data.statusLabel, 80)
+        && isValidString(data.motivoAlerta, 500)
+        && isValidString(data.observacoesPdf, 4000)
+        && isValidNumber(data.divergenciasUnitarioCount, 0, 10000)
+        && data.servicosFaltantes is list
+        && data.servicosFaltantes.size() <= 15
+        && (data.servicosFaltantes.size() == 0 || data.servicosFaltantes[0] is string)
+        && isValidHash(data.contentHash)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId} — Master Gate Root Document (owner only)
     // -------------------------------------------------------------------------
@@ -508,6 +594,62 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId)
           && isValidId(batchId)
+          && isVerifiedOwner(userId)
+          && hasValidParent(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/auditoria_os/{cpfId} — resumo leve por CPF (upsert)
+      // -----------------------------------------------------------------------
+      match /auditoria_os/{cpfId} {
+        allow get: if isValidId(userId) && isValidId(cpfId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(cpfId)
+          && isVerifiedOwner(userId)
+          && isValidAuditoriaOsDoc(incoming(), userId)
+          && cpfId == 'cpf_' + incoming().cpf
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParent(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(cpfId)
+          && isVerifiedOwner(userId)
+          && isValidAuditoriaOsDoc(incoming(), userId)
+          && cpfId == 'cpf_' + incoming().cpf
+          && incoming().ownerId == existing().ownerId
+          && incoming().cpf == existing().cpf
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'selo',
+            'laudo',
+            'titular',
+            'poligonal',
+            'municipio',
+            'parTipo',
+            'valorExcel',
+            'valorPdf',
+            'hasExcel',
+            'hasPdf',
+            'diferenca',
+            'valorPago',
+            'tetoPadrao',
+            'status',
+            'statusLabel',
+            'motivoAlerta',
+            'observacoesPdf',
+            'divergenciasUnitarioCount',
+            'servicosFaltantes',
+            'contentHash',
+            'updatedAt'
+          ])
+          && hasValidParent(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(cpfId)
           && isVerifiedOwner(userId)
           && hasValidParent(userId);
       }

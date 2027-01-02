@@ -484,6 +484,7 @@ export default function App() {
     try {
       const res = await loadDatabaseFromFirestore(user.uid, dbRef.current, {
         includeSelos,
+        mergeLocalUnsynced: false,
         onProgress: (msg) =>
           setCloudSync((prev) => ({ ...prev, status: 'loading', message: msg })),
       });

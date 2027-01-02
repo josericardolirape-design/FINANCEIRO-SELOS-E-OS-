@@ -37,6 +37,10 @@ import {
   baixarScriptPython,
   gerarScriptPythonIntegrado,
 } from '../lib/pythonExport';
+import {
+  downloadSupabaseAuditoriaSql,
+  getSupabaseAuditoriaSql,
+} from '../lib/supabaseSchema';
 
 interface CloudSyncState {
   status: 'idle' | 'loading' | 'saving' | 'ok' | 'error';
@@ -74,6 +78,8 @@ export const SyncView: React.FC<SyncViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [showPythonCode, setShowPythonCode] = useState(true);
   const [copiedPython, setCopiedPython] = useState(false);
+  const [showSupabaseSql, setShowSupabaseSql] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
     | { type: 'push' }
     | { type: 'pull' }
@@ -83,9 +89,21 @@ export const SyncView: React.FC<SyncViewProps> = ({
 
   const summary = useMemo(() => getFirestoreSyncSummary(db), [db]);
   const pythonScript = useMemo(() => gerarScriptPythonIntegrado(db), [db]);
+  const supabaseSql = useMemo(() => getSupabaseAuditoriaSql(), []);
 
   const freeTierMb = 1024;
   const usagePct = Math.min(100, (summary.estimatedMb / freeTierMb) * 100);
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(supabaseSql);
+      setCopiedSql(true);
+      onToast('Script SQL (Supabase) copiado para a área de transferência.', 'ok');
+      setTimeout(() => setCopiedSql(false), 2000);
+    } catch {
+      onToast('Não foi possível copiar automaticamente. Use o botão Baixar .sql.', 'err');
+    }
+  };
 
   const handleCopyPython = async () => {
     try {
@@ -288,14 +306,23 @@ export const SyncView: React.FC<SyncViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-lg border border-emerald-200 bg-[#F3FAF6] p-3">
+              <p className="font-semibold text-[#1F5A37]">auditoria_os (CPF)</p>
+              <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#1F5A37]">
+                {summary.auditoriaOsCount}
+              </p>
+              <p className="text-[11px] text-[#3C7453]">
+                upsert leve · {summary.auditoriaOsMb.toFixed(3)} MB
+              </p>
+            </div>
             <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
               <p className="text-[#857065]">UHs / Laudos PDF</p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[#2D1B14]">
                 {summary.morarBemCount}
               </p>
               <p className="text-[11px] text-[#857065]">
-                1 doc/UH · {summary.morarBemMb.toFixed(2)} MB
+                chave CPF · {summary.morarBemMb.toFixed(2)} MB
               </p>
             </div>
             <div className="rounded-lg border border-slate-100 bg-[#FCF9F4] p-3">
@@ -352,12 +379,83 @@ export const SyncView: React.FC<SyncViewProps> = ({
           </label>
 
           <p className="text-[11px] leading-relaxed text-[#857065]">
-            Nenhum PDF bruto ou imagem base64 é enviado ao Firestore — apenas os dados
-            extraídos em JSON estruturado (~15–35 KB por laudo). Assim, 1.000+ laudos PDF
-            ocupam cerca de 20–35 MB (~3% do limite gratuito de 1 GB). Apenas lotes e
-            documentos modificados são regravados.
+            <strong>Armazenamento Híbrido:</strong> nenhum PDF ou Excel bruto é enviado para a nuvem
+            (eles permanecem no seu HD externo). O Firebase Firestore grava apenas os dados estruturados
+            extraídos usando o <strong>CPF</strong> como chave única (<span className="font-mono">upsert</span> em{' '}
+            <span className="font-mono">auditoria_os</span> e <span className="font-mono">morarBemUnits</span>),
+            evitando duplicação ao reprocessar lotes. O IndexedDB local funciona como cache rápido e os
+            dados da nuvem são carregados automaticamente ao abrir em qualquer computador.
           </p>
         </div>
+      </section>
+
+      {/* Schema SQL pronto para Supabase (opcional) */}
+      <section className="rounded-xl border border-[#E8DFD3] bg-white p-6 space-y-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#EDF7F0] text-[#1F5A37]">
+              <Database className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#231611]">
+                Schema SQL — Tabela <span className="font-mono text-sm">auditoria_os</span> (Supabase)
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5E4B42]">
+                A nuvem ativa deste app já é o <strong>Firebase Firestore</strong>. Se desejar espelhar ou migrar para Supabase/PostgreSQL, use este script SQL pronto com chave única <span className="font-mono">(user_id, cpf)</span> e RLS.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleCopySql}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8CBB9] bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-[#FCF9F4] whitespace-nowrap"
+            >
+              {copiedSql ? (
+                <Check className="h-4 w-4 text-emerald-700" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+              <span>{copiedSql ? 'Copiado!' : 'Copiar SQL'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                downloadSupabaseAuditoriaSql();
+                onToast('Arquivo auditoria_os_supabase.sql baixado.', 'ok');
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#2B7A4B] bg-[#EDF7F0] px-4 py-2 text-xs font-semibold text-[#1F5A37] hover:bg-[#DDF0E3] whitespace-nowrap"
+            >
+              <Download className="h-4 w-4" />
+              <span>Baixar .sql</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSupabaseSql((v) => !v)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#FCF9F4] whitespace-nowrap"
+            >
+              {showSupabaseSql ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+              <span>{showSupabaseSql ? 'Ocultar' : 'Ver SQL'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showSupabaseSql && (
+          <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2 text-[11px] font-mono text-slate-300">
+              <span>supabase/auditoria_os.sql</span>
+              <span>PostgreSQL / Supabase (RLS + upsert por CPF)</span>
+            </div>
+            <pre className="max-h-[420px] overflow-auto p-4 text-[11.5px] leading-relaxed font-mono text-slate-100">
+              <code>{supabaseSql}</code>
+            </pre>
+          </div>
+        )}
       </section>
 
       {/* Banco Local Offline */}

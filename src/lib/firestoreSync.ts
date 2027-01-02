@@ -26,6 +26,12 @@ import {
   db,
   handleFirestoreError,
 } from './firebase';
+import {
+  buildPreExecAudit,
+  normalizarCpf11,
+  type PreExecAuditRow,
+} from './preExecAudit';
+import { mesclarUnidadesMorarBem } from './morarBemEngine';
 
 const SELOS_BATCH_SIZE = 500;
 const SINAPI_BANCO_BATCH_SIZE = 200;
@@ -36,6 +42,7 @@ const MAX_ID_LENGTH = 128;
 export interface RemoteSyncManifest {
   rootHash: string | null;
   morarBemUnits: Map<string, string>;
+  auditoriaOs: Map<string, string>;
   wcSurveys: Map<string, string>;
   wireMeasurements: Map<string, string>;
   sinapiPorSelo: Map<string, string>;
@@ -48,6 +55,7 @@ export function createEmptyManifest(): RemoteSyncManifest {
   return {
     rootHash: null,
     morarBemUnits: new Map(),
+    auditoriaOs: new Map(),
     wcSurveys: new Map(),
     wireMeasurements: new Map(),
     sinapiPorSelo: new Map(),
@@ -85,6 +93,13 @@ export function sanitizeDocId(raw: string, prefix: string): string {
   return `${candidate.slice(0, MAX_ID_LENGTH - 9)}_${hash}`;
 }
 
+/** Chave determinística para upsert sem duplicar ao reprocessar lotes em qualquer máquina. */
+export function getUnitCloudDocId(unit: MorarBemUnit): string {
+  const cpf = normalizarCpf11(unit.cabecalho?.cpfLimpo || '');
+  if (cpf.length === 11) return `cpf_${cpf}`;
+  return sanitizeDocId(unit.id, 'uh');
+}
+
 function stripUnsafeForFirestore<T>(value: T): T {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
@@ -119,6 +134,8 @@ function estimateBytes(obj: unknown): number {
 
 export interface FirestoreSyncSummary {
   morarBemCount: number;
+  auditoriaOsCount: number;
+  auditoriaOsMb: number;
   wcSurveysCount: number;
   wireMeasurementsCount: number;
   sinapiSelosCount: number;
@@ -133,6 +150,23 @@ export interface FirestoreSyncSummary {
 
 export function getFirestoreSyncSummary(database: AppDatabase): FirestoreSyncSummary {
   const morarBemBytes = estimateBytes(database.morarBemUnits);
+  const auditoriaRows = buildPreExecAudit(database, database.tetoPrograma || 16200).rows.filter(
+    (r) => normalizarCpf11(r.cpfLimpo).length === 11
+  );
+  const auditoriaBytes = estimateBytes(
+    auditoriaRows.map((r) => ({
+      cpf: r.cpfLimpo,
+      selo: r.selo,
+      laudo: r.laudo,
+      titular: r.titular,
+      valorExcel: r.valorExcel ?? 0,
+      valorPdf: r.valorPdf ?? 0,
+      diferenca: r.diferenca,
+      status: r.status,
+      motivoAlerta: r.motivoAlerta,
+      observacoesPdf: (r.observacoesLiteral || '').slice(0, 4000),
+    }))
+  );
   const wcBytes = estimateBytes(database.wcSurveys);
   const wireBytes = estimateBytes(database.wireMeasurements);
   const sinapiSelosCount = Object.keys(database.sinapiPorSelo || {}).length;
@@ -145,10 +179,18 @@ export function getFirestoreSyncSummary(database: AppDatabase): FirestoreSyncSum
   const selosBytes = estimateBytes(database.selosRecords);
 
   const totalBytes =
-    morarBemBytes + wcBytes + wireBytes + sinapiSelosBytes + sinapiBancoBytes + selosBytes;
+    morarBemBytes +
+    auditoriaBytes +
+    wcBytes +
+    wireBytes +
+    sinapiSelosBytes +
+    sinapiBancoBytes +
+    selosBytes;
 
   return {
     morarBemCount: database.morarBemUnits.length,
+    auditoriaOsCount: auditoriaRows.length,
+    auditoriaOsMb: Number((auditoriaBytes / (1024 * 1024)).toFixed(3)),
     wcSurveysCount: database.wcSurveys.length,
     wireMeasurementsCount: database.wireMeasurements.length,
     sinapiSelosCount,
@@ -158,6 +200,7 @@ export function getFirestoreSyncSummary(database: AppDatabase): FirestoreSyncSum
     totalDocs:
       1 +
       database.morarBemUnits.length +
+      auditoriaRows.length +
       database.wcSurveys.length +
       database.wireMeasurements.length +
       sinapiSelosCount +
@@ -352,6 +395,56 @@ function buildWireMeasurementDocData(uid: string, measurement: WireMeasurement) 
   };
 }
 
+function clampMoney(val: unknown, min = 0, max = 10_000_000): number {
+  const n = Number(val ?? 0);
+  if (!Number.isFinite(n)) return 0;
+  return Number(Math.max(min, Math.min(max, n)).toFixed(2));
+}
+
+function buildAuditoriaOsDocData(
+  uid: string,
+  row: PreExecAuditRow,
+  tetoPadrao: number
+) {
+  const cpf = normalizarCpf11(row.cpfLimpo);
+  const parTipo =
+    row.parTipo === 'PAR_COMPLETO' || row.parTipo === 'SO_EXCEL'
+      ? row.parTipo
+      : 'SO_PDF';
+  const status =
+    row.status === 'VERDE' || row.status === 'VERMELHO' ? row.status : 'AMARELO';
+  const core = {
+    ownerId: uid,
+    cpf,
+    selo: String(row.selo || '').slice(0, 64),
+    laudo: String(row.laudo || '').slice(0, 80),
+    titular: String(row.titular || '').slice(0, 200),
+    poligonal: String(row.poligonal || '').slice(0, 160),
+    municipio: String(row.municipio || '').slice(0, 120),
+    parTipo,
+    valorExcel: clampMoney(row.valorExcel),
+    valorPdf: clampMoney(row.valorPdf),
+    hasExcel: Boolean(row.hasExcel),
+    hasPdf: Boolean(row.hasPdf),
+    diferenca: clampMoney(row.diferenca, -10_000_000, 10_000_000),
+    valorPago: clampMoney(row.valorPagoFase2),
+    tetoPadrao: clampMoney(tetoPadrao),
+    status,
+    statusLabel: String(row.statusLabel || '').slice(0, 80),
+    motivoAlerta: String(row.motivoAlerta || '').slice(0, 500),
+    observacoesPdf: String(row.observacoesLiteral || '').slice(0, 4000),
+    divergenciasUnitarioCount: Math.max(
+      0,
+      Math.min(10_000, Math.round(Number(row.divergenciasUnitarioCount || 0)))
+    ),
+    servicosFaltantes: (row.servicosFaltantesSemJustificativa || [])
+      .slice(0, 15)
+      .map((s) => String(s || '').slice(0, 80)),
+  };
+  const contentHash = fnv1aHash(JSON.stringify(core));
+  return { ...core, contentHash };
+}
+
 function capEntriesMap(
   raw: Record<string, SinapiPriceEntry>,
   maxEntries: number
@@ -394,6 +487,7 @@ export async function syncDatabaseDiffToFirestore(
   const nextManifest: RemoteSyncManifest = {
     rootHash: prevManifest.rootHash,
     morarBemUnits: new Map(prevManifest.morarBemUnits),
+    auditoriaOs: new Map(prevManifest.auditoriaOs),
     wcSurveys: new Map(prevManifest.wcSurveys),
     wireMeasurements: new Map(prevManifest.wireMeasurements),
     sinapiPorSelo: new Map(prevManifest.sinapiPorSelo),
@@ -453,12 +547,12 @@ export async function syncDatabaseDiffToFirestore(
       window.setTimeout(resolve, 0);
     });
 
-  // 2. morarBemUnits (1 doc per UH / PDF laudo)
+  // 2. morarBemUnits (upsert determinístico por CPF: cpf_<11 dígitos>)
   onProgress?.('Sincronizando UHs / laudos PDF...');
   const currentUnitIds = new Set<string>();
   let unitIdx = 0;
   for (const unit of database.morarBemUnits) {
-    const docId = sanitizeDocId(unit.id, 'uh');
+    const docId = getUnitCloudDocId(unit);
     if (currentUnitIds.has(docId)) continue;
     currentUnitIds.add(docId);
     const prevHash = prevManifest.morarBemUnits.get(docId);
@@ -508,6 +602,80 @@ export async function syncDatabaseDiffToFirestore(
     if (!currentUnitIds.has(oldId)) {
       queue.delete(doc(db, 'users', uid, 'morarBemUnits', oldId), () => {
         nextManifest.morarBemUnits.delete(oldId);
+      });
+      deletedDocs++;
+    }
+  }
+
+  // 2b. auditoria_os (resumo estruturado ultra-leve, chave única cpf_<11 dígitos>)
+  onProgress?.('Sincronizando resumo leve auditoria_os...');
+  const tetoPadrao = Number.isFinite(database.tetoPrograma) && database.tetoPrograma > 0
+    ? database.tetoPrograma
+    : 16200;
+  const auditoriaRows = buildPreExecAudit(database, tetoPadrao).rows;
+  const currentAudIds = new Set<string>();
+  let audIdx = 0;
+  for (const row of auditoriaRows) {
+    const cpf = normalizarCpf11(row.cpfLimpo);
+    if (cpf.length !== 11) continue;
+    const docId = `cpf_${cpf}`;
+    if (currentAudIds.has(docId)) continue;
+    currentAudIds.add(docId);
+    if (audIdx > 0 && audIdx % 20 === 0) await yieldToMain();
+    audIdx++;
+    const data = buildAuditoriaOsDocData(uid, row, tetoPadrao);
+    const prevHash = prevManifest.auditoriaOs.get(docId);
+    if (prevHash === data.contentHash) {
+      skippedDocs++;
+      continue;
+    }
+    const ref = doc(db, 'users', uid, 'auditoria_os', docId);
+    const updatePayload = {
+      selo: data.selo,
+      laudo: data.laudo,
+      titular: data.titular,
+      poligonal: data.poligonal,
+      municipio: data.municipio,
+      parTipo: data.parTipo,
+      valorExcel: data.valorExcel,
+      valorPdf: data.valorPdf,
+      hasExcel: data.hasExcel,
+      hasPdf: data.hasPdf,
+      diferenca: data.diferenca,
+      valorPago: data.valorPago,
+      tetoPadrao: data.tetoPadrao,
+      status: data.status,
+      statusLabel: data.statusLabel,
+      motivoAlerta: data.motivoAlerta,
+      observacoesPdf: data.observacoesPdf,
+      divergenciasUnitarioCount: data.divergenciasUnitarioCount,
+      servicosFaltantes: data.servicosFaltantes,
+      contentHash: data.contentHash,
+      updatedAt: serverTimestamp(),
+    };
+    const commitManifest = () => {
+      nextManifest.auditoriaOs.set(docId, data.contentHash);
+    };
+    if (prevHash) {
+      queue.update(ref, updatePayload, commitManifest);
+    } else {
+      queue.set(
+        ref,
+        {
+          ...data,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        updatePayload,
+        commitManifest
+      );
+    }
+    writtenDocs++;
+  }
+  for (const oldId of prevManifest.auditoriaOs.keys()) {
+    if (!currentAudIds.has(oldId)) {
+      queue.delete(doc(db, 'users', uid, 'auditoria_os', oldId), () => {
+        nextManifest.auditoriaOs.delete(oldId);
       });
       deletedDocs++;
     }
@@ -824,9 +992,13 @@ export interface LoadFirestoreResult {
 export async function loadDatabaseFromFirestore(
   uid: string,
   fallbackDb: AppDatabase,
-  options: { includeSelos?: boolean; onProgress?: (msg: string) => void } = {}
+  options: {
+    includeSelos?: boolean;
+    mergeLocalUnsynced?: boolean;
+    onProgress?: (msg: string) => void;
+  } = {}
 ): Promise<LoadFirestoreResult> {
-  const { includeSelos = true, onProgress } = options;
+  const { includeSelos = true, mergeLocalUnsynced = true, onProgress } = options;
   const manifest = createEmptyManifest();
   const rootPath = `users/${uid}`;
 
@@ -877,6 +1049,23 @@ export async function loadDatabaseFromFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, unitsPath);
+  }
+
+  // auditoria_os (carrega hashes existentes para upsert incremental sem regravar tudo)
+  const auditoriaPath = `users/${uid}/auditoria_os`;
+  try {
+    const q = query(
+      collection(db, auditoriaPath),
+      where('ownerId', '==', uid),
+      limit(2500)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as { contentHash?: string };
+      manifest.auditoriaOs.set(docSnap.id, d.contentHash || '');
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, auditoriaPath);
   }
 
   // wcSurveys
@@ -1026,9 +1215,26 @@ export async function loadDatabaseFromFirestore(
         ? (rootData.wireFormula as AppDatabase['wireFormula'])
         : fallbackDb.wireFormula,
     morarBemUnits:
-      morarBemUnits.length > 0 || !fallbackDb.morarBemUnits.length
-        ? morarBemUnits
-        : fallbackDb.morarBemUnits,
+      morarBemUnits.length === 0
+        ? fallbackDb.morarBemUnits
+        : mergeLocalUnsynced && fallbackDb.morarBemUnits.length > 0
+          ? (() => {
+              const cloudCpfs = new Set(
+                morarBemUnits
+                  .map((u) => normalizarCpf11(u.cabecalho?.cpfLimpo || ''))
+                  .filter((c) => c.length === 11)
+              );
+              const cloudDocIds = new Set(morarBemUnits.map((u) => getUnitCloudDocId(u)));
+              const localOnly = fallbackDb.morarBemUnits.filter((u) => {
+                const cpf = normalizarCpf11(u.cabecalho?.cpfLimpo || '');
+                if (cpf.length === 11 && cloudCpfs.has(cpf)) return false;
+                return !cloudDocIds.has(getUnitCloudDocId(u));
+              });
+              return localOnly.length > 0
+                ? mesclarUnidadesMorarBem(morarBemUnits, localOnly)
+                : morarBemUnits;
+            })()
+          : morarBemUnits,
     wcSurveys:
       wcSurveys.length > 0 || !fallbackDb.wcSurveys.length
         ? wcSurveys

@@ -239,6 +239,130 @@
         }
       },
       "required": ["ownerId", "batchIndex", "recordCount", "records", "contentHash", "createdAt", "updatedAt"]
+    },
+    "AuditoriaOsDoc": {
+      "title": "AuditoriaOsDoc",
+      "description": "Resumo estruturado ultra-leve da auditoria pré-execução (chave única CPF para upsert idempotente sem PDF/Excel bruto).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cpf": {
+          "type": "string",
+          "maxLength": 11,
+          "pattern": "^[0-9]{11}$"
+        },
+        "selo": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "laudo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "titular": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "poligonal": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "municipio": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "parTipo": {
+          "type": "string",
+          "enum": ["PAR_COMPLETO", "SO_PDF", "SO_EXCEL"],
+          "maxLength": 20
+        },
+        "valorExcel": {
+          "type": "number"
+        },
+        "valorPdf": {
+          "type": "number"
+        },
+        "hasExcel": {
+          "type": "boolean"
+        },
+        "hasPdf": {
+          "type": "boolean"
+        },
+        "diferenca": {
+          "type": "number"
+        },
+        "valorPago": {
+          "type": "number"
+        },
+        "tetoPadrao": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["VERDE", "VERMELHO", "AMARELO"],
+          "maxLength": 16
+        },
+        "statusLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "motivoAlerta": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "observacoesPdf": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "divergenciasUnitarioCount": {
+          "type": "number"
+        },
+        "servicosFaltantes": {
+          "type": "array"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "cpf",
+        "selo",
+        "laudo",
+        "titular",
+        "poligonal",
+        "municipio",
+        "parTipo",
+        "valorExcel",
+        "valorPdf",
+        "hasExcel",
+        "hasPdf",
+        "diferenca",
+        "valorPago",
+        "tetoPadrao",
+        "status",
+        "statusLabel",
+        "motivoAlerta",
+        "observacoesPdf",
+        "divergenciasUnitarioCount",
+        "servicosFaltantes",
+        "contentHash",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -269,6 +393,10 @@
     "/users/{userId}/selosBatches/{batchId}": {
       "schema": { "$ref": "#/entities/SelosBatchDoc" },
       "description": "Lotes particionados da planilha Valores Selos."
+    },
+    "/users/{userId}/auditoria_os/{cpfId}": {
+      "schema": { "$ref": "#/entities/AuditoriaOsDoc" },
+      "description": "Resumo estruturado leve por CPF (upsert idempotente sem PDF/Excel bruto) para consulta rápida multi-máquina."
     }
   }
 }
