@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import {
   AlertTriangle,
   Search,
@@ -36,12 +36,51 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
   const [wcFilter, setWcFilter] = useState<WcDecision | 'TODOS' | 'CONFLITOS'>('TODOS');
   const [selectedSelo, setSelectedSelo] = useState<string>('todos');
   const [limit, setLimit] = useState(60);
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [colFilters, setColFilters] = useState<Record<string, string>>({});
+  const [cpfFilter, setCpfFilter] = useState('');
+  const [areaFilter, setAreaFilter] = useState<'todos' | 'com' | 'sem'>('todos');
+  const topScrollRef = useRef<HTMLDivElement>(null);
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  const [tableWidth, setTableWidth] = useState(1400);
+  const syncScroll = (from: 'top' | 'main') => {
+    const top = topScrollRef.current; const main = mainScrollRef.current;
+    if (!top || !main) return;
+    if (from === 'top') main.scrollLeft = top.scrollLeft; else top.scrollLeft = main.scrollLeft;
+  };
+  useEffect(() => {
+    if (popupOpen) {
+      const t = mainScrollRef.current;
+      if (t) setTableWidth(Math.max(t.scrollWidth, 1200));
+    }
+  }, [popupOpen, filtered, serviceOrder, colFilters, cpfFilter, areaFilter]);
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
     [db]
   );
   const { audited } = useMemo(() => buildAuditedDataset(rows), [rows]);
+
+  const svcValor = (row: any, svc: (typeof EIGHT_BASIC_SERVICES)[number]) => {
+    const catVal = new Map<string, number>();
+    for (const c of (row.audit?.categorias || [])) catVal.set(c.category, (catVal.get(c.category) || 0) + (c.totalValor || 0));
+    return svc.sourceCategories.reduce((acc: number, cat: string) => acc + (catVal.get(cat) || 0), 0);
+  };
+
+  const serviceOrder = useMemo(() => {
+    const totals = new Map<string, number>();
+    let grand = 0;
+    for (const a of audited) {
+      for (const svc of EIGHT_BASIC_SERVICES) {
+        const v = svcValor(a.row, svc);
+        totals.set(svc.id, (totals.get(svc.id) || 0) + v);
+        grand += v;
+      }
+    }
+    return [...EIGHT_BASIC_SERVICES]
+      .map((svc) => ({ svc, total: totals.get(svc.id) || 0, pct: grand > 0 ? ((totals.get(svc.id) || 0) / grand) * 100 : 0 }))
+      .sort((a, b) => b.total - a.total || a.svc.label.localeCompare(b.svc.label, 'pt-BR'));
+  }, [audited]);
 
   const seloOptions = useMemo(() => {
     const set = new Set<string>();
@@ -53,26 +92,38 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const cpfQ = cpfFilter.trim().toLowerCase();
     return audited.filter((a) => {
       if (selectedSelo !== 'todos' && a.seloAgrupamento !== selectedSelo) return false;
       if (subTab === 'wc_literal') {
         if (wcFilter === 'CONFLITOS' && !a.wc.conflitoRevisao) return false;
-        if (
-          wcFilter !== 'TODOS' &&
-          wcFilter !== 'CONFLITOS' &&
-          a.wc.decisao !== wcFilter
-        ) {
-          return false;
-        }
+        if (wcFilter !== 'TODOS' && wcFilter !== 'CONFLITOS' && a.wc.decisao !== wcFilter) return false;
       }
       if (q) {
-        const hay =
-          `${a.cpfMascarado} ${a.seloAgrupamento} ${a.row.poligonal} ${a.wc.trechoLiteral} ${a.wc.evidencia}`.toLowerCase();
+        const hay = `${a.cpfMascarado} ${a.seloAgrupamento} ${a.row.poligonal} ${a.wc.trechoLiteral} ${a.wc.evidencia}`.toLowerCase();
         if (!hay.includes(q)) return false;
+      }
+      if (cpfQ) {
+        const hay = `${a.cpfMascarado} ${a.seloAgrupamento}`.toLowerCase();
+        if (!hay.includes(cpfQ)) return false;
+      }
+      // filtros por coluna de serviço (tipo Excel: todos/com valor/sem valor)
+      for (const svc of EIGHT_BASIC_SERVICES) {
+        const f = colFilters[svc.id] || 'todos';
+        if (f === 'todos') continue;
+        const v = svcValor(a.row, svc);
+        if (f === 'com' && !(v > 0)) return false;
+        if (f === 'sem' && v > 0) return false;
+      }
+      if (areaFilter !== 'todos') {
+        const ocrArea = a.row.morarBemUnit?.croquiOcr?.areaTotalM2;
+        const has = !!(ocrArea && ocrArea > 0);
+        if (areaFilter === 'com' && !has) return false;
+        if (areaFilter === 'sem' && has) return false;
       }
       return true;
     });
-  }, [audited, selectedSelo, subTab, wcFilter, search]);
+  }, [audited, selectedSelo, subTab, wcFilter, search, cpfFilter, colFilters, areaFilter]);
 
   // Catálogo por selo com status VIGENTE / SUPRIMIDO
   const catalogEntries = useMemo(() => {
@@ -174,71 +225,64 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
 
       {subTab === 'servicos8' && (
         <div className="overflow-hidden rounded-2xl border border-[#E8DFD3] bg-white">
-          <div className="border-b border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-[11px] text-[#5E4B42]">
-            Croqui sem escala: <strong>Qtd. levantada</strong> só é preenchida quando há cota/área numérica explícita (OCR), nunca por proporção e nunca sobrescrevendo a declarada.
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-[11px] text-[#5E4B42]">
+            <span>Croqui sem escala: <strong>Qtd. levantada</strong> só com cota/área numérica explícita (OCR), nunca por proporção. <strong>“Sem evidência”</strong> = nenhuma medida numérica explícita detectada no croqui (não foi estimada por proporção).</span>
+            <button type="button" onClick={() => setPopupOpen(true)} className="rounded-lg border border-[#D8CBB9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5E4B42] hover:bg-[#F3ECE2]">Abrir visualização ampliada</button>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" onClick={() => setPopupOpen(true)} role="button" tabIndex={0} onKeyDown={(e)=>{if(e.key==='Enter')setPopupOpen(true);}} title="Clique para abrir visualização ampliada">
             <table className="w-full min-w-[1120px] text-xs tabular-nums">
               <thead className="bg-[#F5ECE2] text-left font-bold text-[#231611]">
                 <tr>
                   <th className="px-3 py-3 whitespace-nowrap">CPF (masc.) / Selo</th>
-                  {EIGHT_BASIC_SERVICES.map((svc) => (
-                    <th
-                      key={svc.id}
-                      title={svc.label}
-                      className="px-2.5 py-3 text-right whitespace-nowrap"
-                    >
-                      {svc.shortLabel}
+                  {serviceOrder.map(({ svc, pct }) => (
+                    <th key={svc.id} title={`${svc.label} — acumulado ${pct.toFixed(1)}% do total`} className="px-2.5 py-3 text-right whitespace-nowrap">
+                      {svc.shortLabel} <span className="font-normal text-[#857065]">({pct.toFixed(0)}%)</span>
                     </th>
                   ))}
-                  <th className="px-3 py-3 text-right whitespace-nowrap">
-                    Área OCR (evidência)
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Área OCR (evidência)</th>
+                </tr>
+                <tr className="bg-[#FBF7F1] text-[10px] font-normal text-[#5E4B42]">
+                  <th className="px-2 py-1.5"><input value={cpfFilter} onChange={(e)=>setCpfFilter(e.target.value)} onClick={(e)=>e.stopPropagation()} placeholder="Filtrar CPF/selo..." className="w-full min-w-[120px] rounded border border-[#E0D3C3] bg-white px-2 py-1" /></th>
+                  {serviceOrder.map(({ svc }) => (
+                    <th key={svc.id} className="px-1 py-1.5">
+                      <select value={colFilters[svc.id] || 'todos'} onChange={(e)=>setColFilters(p=>({...p,[svc.id]:e.target.value}))} onClick={(e)=>e.stopPropagation()} className="w-full rounded border border-[#E0D3C3] bg-white px-1 py-1">
+                        <option value="todos">(Todos)</option>
+                        <option value="com">Com valor</option>
+                        <option value="sem">Sem valor</option>
+                      </select>
+                    </th>
+                  ))}
+                  <th className="px-1 py-1.5">
+                    <select value={areaFilter} onChange={(e)=>setAreaFilter(e.target.value as any)} onClick={(e)=>e.stopPropagation()} className="w-full rounded border border-[#E0D3C3] bg-white px-1 py-1">
+                      <option value="todos">(Todos)</option>
+                      <option value="com">Com evidência</option>
+                      <option value="sem">Sem evidência</option>
+                    </select>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE7DC]">
                 {filtered.slice(0, limit).map((a) => {
-                  const catVal = new Map<string, number>();
-                  for (const c of a.row.audit.categorias) {
-                    catVal.set(c.category, (catVal.get(c.category) || 0) + c.totalValor);
-                  }
                   const ocrArea = a.row.morarBemUnit?.croquiOcr?.areaTotalM2;
                   return (
                     <tr key={a.row.id} className="hover:bg-[#FCF9F4]">
                       <td className="px-3 py-2.5 whitespace-nowrap">
-                        <p className="font-mono font-bold text-[#2D1B14]">
-                          {a.cpfMascarado}
-                        </p>
-                        <p className="font-mono text-[10px] text-[#857065]">
-                          Selo {a.seloAgrupamento}
-                        </p>
+                        <p className="font-mono font-bold text-[#2D1B14]">{a.cpfMascarado}</p>
+                        <p className="font-mono text-[10px] text-[#857065]">Selo {a.seloAgrupamento}</p>
                       </td>
-                      {EIGHT_BASIC_SERVICES.map((svc) => {
-                        const v = svc.sourceCategories.reduce(
-                          (acc, cat) => acc + (catVal.get(cat) || 0),
-                          0
-                        );
+                      {serviceOrder.map(({ svc }) => {
+                        const v = svcValor(a.row, svc);
                         return (
-                          <td
-                            key={svc.id}
-                            className={`px-2.5 py-2.5 text-right font-mono whitespace-nowrap ${
-                              v > 0 ? 'text-[#2D1B14]' : 'text-[#C8B9AA]'
-                            }`}
-                          >
+                          <td key={svc.id} className={`px-2.5 py-2.5 text-right font-mono whitespace-nowrap ${v > 0 ? 'text-[#2D1B14]' : 'text-[#C8B9AA]'}`}>
                             {v > 0 ? formatCurrencyBRL(v) : '—'}
                           </td>
                         );
                       })}
                       <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
                         {ocrArea && ocrArea > 0 ? (
-                          <span
-                            title="Área explícita detectada via OCR no croqui (fila de revisão)"
-                            className="font-semibold text-[#1F5A37]"
-                          >
-                            {ocrArea.toFixed(2)} m²
-                          </span>
+                          <span title="Área explícita detectada via OCR no croqui (evidência numérica; sem escala/proporção)" className="font-semibold text-[#1F5A37]">{ocrArea.toFixed(2)} m²</span>
                         ) : (
-                          <span className="text-[#857065]">Sem evidência</span>
+                          <span className="text-[#857065]" title="Nenhuma medida numérica explícita detectada no croqui; não foi feita estimativa por proporção.">Sem evidência</span>
                         )}
                       </td>
                     </tr>
@@ -249,11 +293,7 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
           </div>
           {filtered.length > limit && (
             <div className="border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2 text-center">
-              <button
-                type="button"
-                onClick={() => setLimit((l) => l + 60)}
-                className="text-xs font-bold text-[#D94826] hover:underline"
-              >
+              <button type="button" onClick={(e) => { e.stopPropagation(); setLimit((l) => l + 60); }} className="text-xs font-bold text-[#D94826] hover:underline">
                 Carregar mais 60 CPFs ({filtered.length - limit} restante(s))
               </button>
             </div>
@@ -423,6 +463,75 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
             </div>
           )}
         </div>
+
+      {popupOpen && subTab === 'servicos8' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={() => setPopupOpen(false)}>
+          <div className="flex max-h-[92vh] w-[96vw] flex-col rounded-2xl border border-[#E8DFD3] bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-[#E8DFD3] px-4 py-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#2D1B14]">Quantitativos & WC — 8 Serviços Básicos (visualização ampliada)</h3>
+                <p className="text-[11px] text-[#857065]">Filtros tipo Excel ativos. “Sem evidência” = nenhuma medida numérica explícita detectada no croqui (sem estimativa por proporção).</p>
+              </div>
+              <button type="button" onClick={() => setPopupOpen(false)} className="rounded-lg border border-[#D8CBB9] bg-[#FBF7F1] px-3 py-1.5 text-xs font-semibold text-[#5E4B42] hover:bg-[#F3ECE2]">Fechar</button>
+            </div>
+            <div ref={topScrollRef} onScroll={() => syncScroll('top')} className="overflow-x-auto overflow-y-hidden border-b border-[#EFE7DC] bg-[#FCF9F4]" style={{ height: 14 }}>
+              <div style={{ width: tableWidth, height: 1 }} />
+            </div>
+            <div ref={mainScrollRef} onScroll={() => { syncScroll('main'); const t = mainScrollRef.current; if (t && Math.abs(t.scrollWidth - tableWidth) > 2) setTableWidth(t.scrollWidth); }} className="overflow-auto">
+              <table className="w-full min-w-[1400px] text-xs tabular-nums">
+                <thead className="sticky top-0 z-10 bg-[#F5ECE2] text-left font-bold text-[#231611]">
+                  <tr>
+                    <th className="px-3 py-3 whitespace-nowrap">CPF (masc.) / Selo</th>
+                    {serviceOrder.map(({ svc, pct }) => (
+                      <th key={svc.id} title={`${svc.label} — acumulado ${pct.toFixed(1)}% do total`} className="px-2.5 py-3 text-right whitespace-nowrap">
+                        {svc.shortLabel} <span className="font-normal text-[#857065]">({pct.toFixed(0)}%)</span>
+                      </th>
+                    ))}
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Área OCR (evidência)</th>
+                  </tr>
+                  <tr className="bg-[#FBF7F1] text-[10px] font-normal text-[#5E4B42]">
+                    <th className="px-2 py-1.5"><input value={cpfFilter} onChange={(e)=>setCpfFilter(e.target.value)} placeholder="Filtrar CPF/selo..." className="w-full min-w-[140px] rounded border border-[#E0D3C3] bg-white px-2 py-1" /></th>
+                    {serviceOrder.map(({ svc }) => (
+                      <th key={svc.id} className="px-1 py-1.5">
+                        <select value={colFilters[svc.id] || 'todos'} onChange={(e)=>setColFilters(p=>({...p,[svc.id]:e.target.value}))} className="w-full rounded border border-[#E0D3C3] bg-white px-1 py-1">
+                          <option value="todos">(Todos)</option>
+                          <option value="com">Com valor</option>
+                          <option value="sem">Sem valor</option>
+                        </select>
+                      </th>
+                    ))}
+                    <th className="px-1 py-1.5">
+                      <select value={areaFilter} onChange={(e)=>setAreaFilter(e.target.value as any)} className="w-full rounded border border-[#E0D3C3] bg-white px-1 py-1">
+                        <option value="todos">(Todos)</option>
+                        <option value="com">Com evidência</option>
+                        <option value="sem">Sem evidência</option>
+                      </select>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE7DC]">
+                  {filtered.map((a) => {
+                    const ocrArea = a.row.morarBemUnit?.croquiOcr?.areaTotalM2;
+                    return (
+                      <tr key={a.row.id} className="hover:bg-[#FCF9F4]">
+                        <td className="px-3 py-2.5 whitespace-nowrap"><p className="font-mono font-bold text-[#2D1B14]">{a.cpfMascarado}</p><p className="font-mono text-[10px] text-[#857065]">Selo {a.seloAgrupamento}</p></td>
+                        {serviceOrder.map(({ svc }) => {
+                          const v = svcValor(a.row, svc);
+                          return (<td key={svc.id} className={`px-2.5 py-2.5 text-right font-mono whitespace-nowrap ${v > 0 ? 'text-[#2D1B14]' : 'text-[#C8B9AA]'}`}>{v > 0 ? formatCurrencyBRL(v) : '—'}</td>);
+                        })}
+                        <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                          {ocrArea && ocrArea > 0 ? (<span title="Área explícita detectada via OCR no croqui (evidência numérica; sem escala/proporção)" className="font-semibold text-[#1F5A37]">{ocrArea.toFixed(2)} m²</span>) : (<span className="text-[#857065]" title="Nenhuma medida numérica explícita detectada no croqui; não foi feita estimativa por proporção.">Sem evidência</span>)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="border-t border-[#E8DFD3] bg-[#FCF9F4] px-4 py-2 text-[11px] text-[#857065]">{filtered.length} registro(s) exibido(s) (filtros aplicados).</div>
+          </div>
+        </div>
+      )}
       )}
     </div>
   );
