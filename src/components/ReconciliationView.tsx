@@ -251,6 +251,8 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
     return s;
   }, [geoFilteredRows, db.tetoPrograma]);
 
+  const displaySort = (list: ReconciliationRow[]) => [...list].sort((a,b) => (Number((b as any).estouroProjetado||0) - Number((a as any).estouroProjetado||0)) || (Number((b as any).valorAuditadoReal||0) - Number((a as any).valorAuditadoReal||0)) || (b.diferencaPdfExcel||0) - (a.diferencaPdfExcel||0));
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
@@ -847,7 +849,9 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                     <th className="border-r border-white/10 px-3 py-3">Beneficiário</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">PDF</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Excel</th>
-                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap" title="Valor Auditado Real = base + erros/serviços faltantes (reservas) - recusas">Auditado (+Erros)</th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap" title="Soma de reservas/ajustes por erros e serviços faltantes (WC, elétrica, outros) menos recusas">+ Ajustes/Erros (R$)</th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap" title="Base considerada (maior entre PDF/Excel) + ajustes/erros">Custo Real Previsto (R$)</th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap" title="Custo Real Previsto - Teto">Estouro vs. Teto (R$)</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Dif.</th>
                     <th className="border-r border-white/10 px-3 py-3">Sugestão</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap">
@@ -869,7 +873,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-[#EFE7DC]">
                   {(() => {
-                    const baseSlice = filteredRows.slice(0, visibleCount);
+                    const baseSlice = displaySort(filteredRows).slice(0, visibleCount);
                     const displayItems: Array<
                       | { kind: 'group'; label: string; count: number; totalPos: number; totalPago: number; fiscais: string[]; autorizadas: number }
                       | { kind: 'row'; r: ReconciliationRow; idx: number }
@@ -1015,8 +1019,14 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                           <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
                             {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
                           </td>
+                          <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap text-[#C97A16]">
+                            {(() => { const base = (r.hasPdf && r.hasExcel) ? Math.max(r.valorPdfOriginal||0,r.valorExcelOrcado||0) : (r.valorBase||0); const ajustes = Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? 0) - base; return ajustes !== 0 ? (ajustes > 0 ? `+${formatCurrencyBRL(ajustes)}` : formatCurrencyBRL(ajustes)) : '—'; })()}
+                          </td>
                           <td className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-bold tabular-nums whitespace-nowrap ${(Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise) > (r.tetoPrograma || db.tetoPrograma || 16200)) ? 'text-[#B91C1C]' : 'text-[#2D1B14]'}`}>
                             {formatCurrencyBRL(Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? 0))}
+                          </td>
+                          <td className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-bold tabular-nums whitespace-nowrap ${Number((r as any).estouroProjetado||0) > 0 ? 'text-[#B91C1C]' : 'text-[#2B7A4B]'}`}>
+                            {Number((r as any).estouroProjetado||0) > 0 ? `+${formatCurrencyBRL(Number((r as any).estouroProjetado||0))} acima` : `Saldo ${formatCurrencyBRL(Math.max(0, (r.tetoPrograma||db.tetoPrograma||16200) - Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? 0)))}`}
                           </td>
                           <td
                             className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
