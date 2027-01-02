@@ -577,16 +577,285 @@ function isPureCodeOrNumber(s: string): boolean {
   return /^[\d.,\-/\\:\s]+$/.test(t);
 }
 
+function roundMoney2(n: number): number {
+  return Number((Number.isFinite(n) ? n : 0).toFixed(2));
+}
+
+function cleanCpf11(raw: unknown): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 11) return digits;
+  if (digits.length >= 7 && digits.length < 11) return digits.padStart(11, '0');
+  return '';
+}
+
+interface Real19ColMap {
+  laudo: number;
+  dataVisita: number;
+  titular: number;
+  cpf: number;
+  municipio: number;
+  nucleo: number;
+  poligonal: number;
+  setor: number;
+  quadra: number;
+  unidade: number;
+  lote: number;
+  item: number;
+  tipoServico: number;
+  codigoSinapi: number;
+  servico: number;
+  unidadeMedida: number;
+  quantidade: number;
+  precoUnitario: number;
+  valorTotal: number;
+}
+
+/**
+ * Detecta o cabeçalho exato da 3ª linha (índice 2, ignorando linhas 1 e 2)
+ * com as 19 colunas reais do modelo Morar Bem PE.
+ */
+function detectReal19Headers(row3: unknown[]): Real19ColMap | null {
+  if (!row3 || row3.length < 10) return null;
+  const cols = row3.map((c) => norm(String(c ?? '')));
+
+  const findExactOrContains = (patterns: RegExp[]): number => {
+    for (const re of patterns) {
+      const idx = cols.findIndex((h) => h.length > 0 && re.test(h));
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
+
+  const map: Real19ColMap = {
+    laudo: findExactOrContains([/^LAUDO$/]),
+    dataVisita: findExactOrContains([/^DATA\s+DA?\s*VISITA$/, /DATA.*VISITA/]),
+    titular: findExactOrContains([/^TITULAR$/, /PROPRIETARIO|BENEFICIARIO/]),
+    cpf: findExactOrContains([/^CPF$/]),
+    municipio: findExactOrContains([/^MUNICIPIO$/]),
+    nucleo: findExactOrContains([/^NUCLEO$/]),
+    poligonal: findExactOrContains([/^POLIGONAL$/]),
+    setor: findExactOrContains([/^SETOR$/]),
+    quadra: findExactOrContains([/^QUADRA$/]),
+    unidade: findExactOrContains([/^UNIDADE$/]),
+    lote: findExactOrContains([/^LOTE$/]),
+    item: findExactOrContains([/^ITEM$/]),
+    tipoServico: findExactOrContains([/^TIPO\s+DE\s+SERVICO$/, /TIPO.*SERVIC/]),
+    codigoSinapi: findExactOrContains([/^CODIGO\s+SINAPI$/, /COD\.?\s*SINAPI/, /SINAPI/]),
+    servico: findExactOrContains([/^SERVICO$/, /^DESCRICAO$/]),
+    unidadeMedida: findExactOrContains([/^UNIDADE\s+(?:DE\s+)?MEDIDA$/, /^UNID\.?$/]),
+    quantidade: findExactOrContains([/^QUANTIDADE$/, /^QTD\.?$/]),
+    precoUnitario: findExactOrContains([/^PRECO\s+UNITARIO$/, /^VALOR\s+UNITARIO$/, /UNITARIO/]),
+    valorTotal: findExactOrContains([/^VALOR\s+TOTAL$/, /^TOTAL$/]),
+  };
+
+  // Precisa confirmar as colunas-chave reais da linha 3
+  const matchedCount = Object.values(map).filter((v) => v >= 0).length;
+  const hasCore =
+    map.cpf >= 0 &&
+    map.codigoSinapi >= 0 &&
+    map.quantidade >= 0 &&
+    map.precoUnitario >= 0 &&
+    map.valorTotal >= 0 &&
+    (map.servico >= 0 || map.tipoServico >= 0);
+
+  return hasCore && matchedCount >= 10 ? map : null;
+}
+
+export interface ParsedOsExcelRecord {
+  snapshot: OsExcelSnapshot;
+  wcAnalysis: WcExcelAnalysis;
+  sinapiEntries: SinapiPriceEntry[];
+}
+
+/**
+ * Extrai 1 ou mais OS (separadas por CPF de 11 dígitos) de um arquivo Excel real
+ * cuja linha 3 contém o cabeçalho das 19 colunas oficiais.
+ * Retorna lista vazia se o arquivo não seguir o layout de 19 colunas na linha 3.
+ */
+export async function extrairOsExcelPorCpf(file: File): Promise<ParsedOsExcelRecord[]> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+  const parsedFn = parseNomeArquivoLaudo(file.name);
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    if (!ws) continue;
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (rows.length < 4) continue;
+
+    // Cabeçalho OBRIGATORIAMENTE na 3ª linha (índice 2; ignora linhas 1 e 2)
+    const colMap = detectReal19Headers(rows[2] || []);
+    if (!colMap) continue;
+
+    const grouped = new Map<
+      string,
+      {
+        cpfLimpo: string;
+        titular: string;
+        laudo: string;
+        dataVisita: string;
+        municipio: string;
+        nucleo: string;
+        poligonal: string;
+        setor: string;
+        quadra: string;
+        unidade: string;
+        lote: string;
+        itens: ServiceItem[];
+      }
+    >();
+
+    for (let r = 3; r < rows.length; r++) {
+      const row = rows[r] || [];
+      if (row.every((c) => String(c ?? '').trim() === '')) continue;
+
+      const cpfRaw = colMap.cpf >= 0 ? row[colMap.cpf] : '';
+      const cpfLimpo = cleanCpf11(cpfRaw) || parsedFn.cpfLimpo || '';
+      const titular = colMap.titular >= 0 ? String(row[colMap.titular] ?? '').trim() : '';
+      const codSinapi = colMap.codigoSinapi >= 0 ? String(row[colMap.codigoSinapi] ?? '').trim() : '';
+      const servico = colMap.servico >= 0 ? String(row[colMap.servico] ?? '').trim() : '';
+      const tipoServico = colMap.tipoServico >= 0 ? String(row[colMap.tipoServico] ?? '').trim() : '';
+      const und = colMap.unidadeMedida >= 0 ? String(row[colMap.unidadeMedida] ?? '').trim() : 'UN';
+      const qtd = colMap.quantidade >= 0 ? parseNum(row[colMap.quantidade]) : 0;
+      const unitP = colMap.precoUnitario >= 0 ? parseNum(row[colMap.precoUnitario]) : 0;
+      const totRaw = colMap.valorTotal >= 0 ? parseNum(row[colMap.valorTotal]) : 0;
+
+      // Ignora eventuais linhas de rodapé/totalização sem descrição ou sem valores
+      const descCheck = norm(servico || tipoServico);
+      if (/^(TOTAL\s+GERAL|SUBTOTAL|VALOR\s+TOTAL|TOTAL\s+DO\s+LAUDO)/.test(descCheck)) {
+        continue;
+      }
+      if (!servico && !codSinapi) continue;
+      if (qtd <= 0 && unitP <= 0 && totRaw <= 0) continue;
+
+      const valorTotal = roundMoney2(totRaw > 0 ? totRaw : qtd * unitP);
+      const valorUnitario = roundMoney2(unitP > 0 ? unitP : qtd > 0 ? valorTotal / qtd : 0);
+
+      const groupKey = cpfLimpo || `SEM_CPF_${parsedFn.seloUh || file.name}`;
+      let rec = grouped.get(groupKey);
+      if (!rec) {
+        rec = {
+          cpfLimpo,
+          titular: titular || parsedFn.proprietario || '',
+          laudo: colMap.laudo >= 0 ? String(row[colMap.laudo] ?? '').trim() : '',
+          dataVisita: colMap.dataVisita >= 0 ? String(row[colMap.dataVisita] ?? '').trim() : '',
+          municipio: colMap.municipio >= 0 ? String(row[colMap.municipio] ?? '').trim() : '',
+          nucleo: colMap.nucleo >= 0 ? String(row[colMap.nucleo] ?? '').trim() : '',
+          poligonal: colMap.poligonal >= 0 ? String(row[colMap.poligonal] ?? '').trim() : '',
+          setor: colMap.setor >= 0 ? String(row[colMap.setor] ?? '').trim() : '',
+          quadra: colMap.quadra >= 0 ? String(row[colMap.quadra] ?? '').trim() : '',
+          unidade: colMap.unidade >= 0 ? String(row[colMap.unidade] ?? '').trim() : '',
+          lote: colMap.lote >= 0 ? String(row[colMap.lote] ?? '').trim() : '',
+          itens: [],
+        };
+        grouped.set(groupKey, rec);
+      }
+
+      rec.itens.push({
+        id: uid('xlsi'),
+        codigoSinapi: codSinapi ? codSinapi.toUpperCase() : '-',
+        categoria: tipoServico || 'SERVIÇOS DE REFORMA',
+        descricao: servico || tipoServico || `SERVIÇO ${codSinapi}`,
+        unidade: und ? und.toUpperCase() : 'UN',
+        quantidade: Number(qtd.toFixed(4)),
+        valorUnitario,
+        valorTotal,
+      });
+    }
+
+    if (grouped.size === 0) continue;
+
+    const results: ParsedOsExcelRecord[] = [];
+    for (const rec of grouped.values()) {
+      const totalCalculado = roundMoney2(
+        rec.itens.reduce((acc, it) => acc + it.valorTotal, 0)
+      );
+      const wcRes = analisarServicosWc(rec.itens, 'excel');
+      const seloFromRow =
+        rec.quadra && rec.unidade
+          ? `${rec.quadra.replace(/^Q(?=[A-Z])/i, '').toUpperCase()}${String(
+              Number.parseInt(rec.unidade.replace(/\D/g, '') || '0', 10) || rec.unidade
+            ).padStart(2, '0')}`
+          : '';
+      const seloUh = parsedFn.matchedPattern ? parsedFn.seloUh : seloFromRow;
+      const seloNorm = normalizarChaveSelo(seloUh || rec.quadra || '');
+
+      const sinapiEntries: SinapiPriceEntry[] = rec.itens
+        .filter((it) => it.codigoSinapi && it.codigoSinapi !== '-' && it.valorUnitario > 0)
+        .map((it) => ({
+          codigo: it.codigoSinapi.trim().toUpperCase(),
+          selo: seloNorm,
+          categoria: it.categoria,
+          descricao: it.descricao,
+          unidade: it.unidade,
+          precoUnitario: it.valorUnitario,
+          ocorrencias: 1,
+          laudos: [file.name],
+        }));
+
+      results.push({
+        snapshot: {
+          arquivo: file.name,
+          cpfLimpo: rec.cpfLimpo,
+          seloUh,
+          proprietario: rec.titular,
+          laudo: rec.laudo || undefined,
+          dataVisita: rec.dataVisita || undefined,
+          municipio: rec.municipio || undefined,
+          nucleo: rec.nucleo || undefined,
+          poligonal: rec.poligonal || undefined,
+          setor: rec.setor || undefined,
+          quadra: rec.quadra || undefined,
+          unidade: rec.unidade || undefined,
+          lote: rec.lote || undefined,
+          cabecalhoLinha3: true,
+          totalReportado: totalCalculado,
+          totalCalculado,
+          erroSoma: 0,
+          itens: rec.itens,
+          updatedAt: new Date().toISOString(),
+        },
+        wcAnalysis: {
+          arquivo: file.name,
+          temCeramicaWc: wcRes.temCeramicaWc,
+          areaCeramicaPisoM2: wcRes.areaCeramicaPisoM2,
+          areaCeramicaParedeM2: wcRes.areaCeramicaParedeM2,
+          valorCeramicaWc: wcRes.valorCeramicaWc,
+          outrosServicosTags: wcRes.outrosServicosTags,
+          itensCeramica: wcRes.itensCeramica,
+          itensOutrosWc: wcRes.itensOutrosWc,
+          valorTotalWc: wcRes.valorTotalWc,
+          updatedAt: new Date().toISOString(),
+        },
+        sinapiEntries,
+      });
+    }
+
+    return results;
+  }
+
+  return [];
+}
+
 /**
  * Lê uma planilha Excel (.xlsx/.xls/.csv) de OS individual completa:
- * extrai TODOS os itens (código, descrição, unidade, qtd, unitário, total),
- * total reportado, CPF, Selo/UH, análise de cerâmica WC e preços unitários p/ banco SINAPI por Selo.
+ * prioriza o layout real de 19 colunas na linha 3 (ignorando linhas 1 e 2).
+ * Se não estiver nesse layout, utiliza detecção automática de fallback para compatibilidade legada.
  */
 export async function importarOsExcelIndividual(file: File): Promise<{
   snapshot: OsExcelSnapshot;
   wcAnalysis: WcExcelAnalysis;
   sinapiEntries: SinapiPriceEntry[];
 }> {
+  const real19 = await extrairOsExcelPorCpf(file);
+  if (real19.length === 1) {
+    return real19[0];
+  }
+  if (real19.length > 1) {
+    return real19[0];
+  }
+
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array', cellDates: false });
 
@@ -623,7 +892,7 @@ export async function importarOsExcelIndividual(file: File): Promise<{
           const lineText = (rows[r] || []).map((c) => String(c || '')).join(' ');
           const cpfM = lineText.match(/\b(\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b/);
           if (cpfM) {
-            const d = cpfM[1].replace(/\D/g, '');
+            const d = cleanCpf11(cpfM[1]);
             if (d.length === 11) {
               headerCpf = d;
               break;

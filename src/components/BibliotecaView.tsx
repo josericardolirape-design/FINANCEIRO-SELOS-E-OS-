@@ -44,7 +44,10 @@ import {
   criarAmbientesPadraoUh,
   mesclarPrecosNoBancoPorSelo,
 } from '../lib/sinapiDictionary';
-import { importarOsExcelIndividual } from '../lib/osAuditEngine';
+import {
+  extrairOsExcelPorCpf,
+  importarOsExcelIndividual,
+} from '../lib/osAuditEngine';
 import { MorarBemView } from './MorarBemView';
 import { SelosView } from './SelosView';
 
@@ -550,98 +553,107 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           await new Promise<void>((r) => window.setTimeout(r, 0));
         }
         try {
-          const { snapshot, wcAnalysis, sinapiEntries } =
-            await importarOsExcelIndividual(f);
+          const multiRecords = await extrairOsExcelPorCpf(f);
+          const recordsToApply =
+            multiRecords.length > 0
+              ? multiRecords
+              : [await importarOsExcelIndividual(f)];
 
-          if (snapshot.itens.length === 0 && snapshot.totalReportado <= 0) {
+          let anyValid = false;
+          for (const { snapshot, wcAnalysis, sinapiEntries } of recordsToApply) {
+            if (snapshot.itens.length === 0 && snapshot.totalReportado <= 0) {
+              continue;
+            }
+            anyValid = true;
+            if (Math.abs(snapshot.erroSoma) > 0.5) errosCalc += 1;
+            if (wcAnalysis.temCeramicaWc) comCeramica += 1;
+
+            // Regra estrita: vincula SOMENTE pelo CPF (11 dígitos).
+            // Nunca vincula apenas pelo Selo/UH para não sobrescrever famílias diferentes!
+            const cpfKey =
+              snapshot.cpfLimpo && snapshot.cpfLimpo.length === 11
+                ? snapshot.cpfLimpo
+                : '';
+            const fileBaseKey = normalizarNomeBaseArquivo(f.name);
+            let idx = cpfKey ? unitIdxByCpf.get(cpfKey) : undefined;
+            if (idx === undefined && !cpfKey && fileBaseKey) {
+              idx = unitIdxByFileNoCpf.get(fileBaseKey);
+            }
+
+            if (idx !== undefined && idx >= 0) {
+              const existing = nextUnits[idx];
+              const prevSnap = existing.osExcelSnapshot;
+              const isIdenticalContent =
+                Boolean(prevSnap) &&
+                Math.abs(
+                  (prevSnap?.totalCalculado || 0) - (snapshot.totalCalculado || 0)
+                ) < 0.01 &&
+                Math.abs(
+                  (prevSnap?.totalReportado || 0) - (snapshot.totalReportado || 0)
+                ) < 0.01 &&
+                (prevSnap?.itens.length || 0) === snapshot.itens.length;
+
+              if (blockDuplicates && isIdenticalContent) {
+                totalDupCount += 1;
+                if (allSkippedNames.length < 250) {
+                  allSkippedNames.push(
+                    `${f.name} (CPF ${cpfKey ? formatarCpf(cpfKey) : 'sem CPF'} já salvo com os mesmos valores)`
+                  );
+                }
+                continue;
+              }
+
+              const updatedUnit: MorarBemUnit = {
+                ...existing,
+                osExcelSnapshot: snapshot,
+                wcAnaliseExcel: wcAnalysis,
+                updatedAt: new Date().toISOString(),
+              };
+              nextUnits[idx] = updatedUnit;
+              changedUnitsMap.set(updatedUnit.id, updatedUnit);
+              const seloKey =
+                existing.cabecalho.selo ||
+                existing.cabecalho.quadra ||
+                snapshot.seloUh ||
+                'GERAL';
+              if (sinapiEntries.length > 0) {
+                nextPorSelo = mesclarPrecosNoBancoPorSelo(
+                  nextPorSelo,
+                  seloKey,
+                  sinapiEntries
+                );
+              }
+              matched += 1;
+            } else {
+              // Cria nova unidade independente para cada CPF distinto (mesmo sem PDF)
+              const novaUnit = criarUnidadeDeOsExcel(snapshot, wcAnalysis, teto);
+              const newIdx = nextUnits.length;
+              nextUnits.push(novaUnit);
+              changedUnitsMap.set(novaUnit.id, novaUnit);
+              if (cpfKey) {
+                unitIdxByCpf.set(cpfKey, newIdx);
+              } else if (fileBaseKey) {
+                unitIdxByFileNoCpf.set(fileBaseKey, newIdx);
+              }
+              const seloKey = novaUnit.cabecalho.selo || snapshot.seloUh || 'GERAL';
+              if (sinapiEntries.length > 0) {
+                nextPorSelo = mesclarPrecosNoBancoPorSelo(
+                  nextPorSelo,
+                  seloKey,
+                  sinapiEntries
+                );
+              }
+              createdFromExcel += 1;
+            }
+          }
+
+          if (!anyValid) {
             fail += 1;
             if (errorMessages.length < 30) {
               errorMessages.push(
                 `${f.name}: nenhuma tabela de serviços/valores encontrada neste arquivo (verifique se contém colunas de Descrição e Quantidade/Total).`
               );
             }
-            continue;
-          }
-
-          if (Math.abs(snapshot.erroSoma) > 0.5) errosCalc += 1;
-          if (wcAnalysis.temCeramicaWc) comCeramica += 1;
-
-          // Regra estrita: vincula SOMENTE pelo CPF (11 dígitos).
-          // Nunca vincula apenas pelo Selo/UH para não sobrescrever famílias diferentes!
-          const cpfKey =
-            snapshot.cpfLimpo && snapshot.cpfLimpo.length === 11
-              ? snapshot.cpfLimpo
-              : '';
-          const fileBaseKey = normalizarNomeBaseArquivo(f.name);
-          let idx = cpfKey ? unitIdxByCpf.get(cpfKey) : undefined;
-          if (idx === undefined && !cpfKey && fileBaseKey) {
-            idx = unitIdxByFileNoCpf.get(fileBaseKey);
-          }
-
-          if (idx !== undefined && idx >= 0) {
-            const existing = nextUnits[idx];
-            const prevSnap = existing.osExcelSnapshot;
-            const isIdenticalContent =
-              Boolean(prevSnap) &&
-              Math.abs(
-                (prevSnap?.totalCalculado || 0) - (snapshot.totalCalculado || 0)
-              ) < 0.01 &&
-              Math.abs(
-                (prevSnap?.totalReportado || 0) - (snapshot.totalReportado || 0)
-              ) < 0.01 &&
-              (prevSnap?.itens.length || 0) === snapshot.itens.length;
-
-            if (blockDuplicates && isIdenticalContent) {
-              totalDupCount += 1;
-              if (allSkippedNames.length < 250) {
-                allSkippedNames.push(
-                  `${f.name} (CPF ${cpfKey ? formatarCpf(cpfKey) : 'sem CPF'} já salvo com os mesmos valores)`
-                );
-              }
-              continue;
-            }
-
-            const updatedUnit: MorarBemUnit = {
-              ...existing,
-              osExcelSnapshot: snapshot,
-              wcAnaliseExcel: wcAnalysis,
-              updatedAt: new Date().toISOString(),
-            };
-            nextUnits[idx] = updatedUnit;
-            changedUnitsMap.set(updatedUnit.id, updatedUnit);
-            const seloKey =
-              existing.cabecalho.selo ||
-              existing.cabecalho.quadra ||
-              snapshot.seloUh ||
-              'GERAL';
-            if (sinapiEntries.length > 0) {
-              nextPorSelo = mesclarPrecosNoBancoPorSelo(
-                nextPorSelo,
-                seloKey,
-                sinapiEntries
-              );
-            }
-            matched += 1;
-          } else {
-            // Cria nova unidade independente para cada CPF distinto (mesmo sem PDF)
-            const novaUnit = criarUnidadeDeOsExcel(snapshot, wcAnalysis, teto);
-            const newIdx = nextUnits.length;
-            nextUnits.push(novaUnit);
-            changedUnitsMap.set(novaUnit.id, novaUnit);
-            if (cpfKey) {
-              unitIdxByCpf.set(cpfKey, newIdx);
-            } else if (fileBaseKey) {
-              unitIdxByFileNoCpf.set(fileBaseKey, newIdx);
-            }
-            const seloKey = novaUnit.cabecalho.selo || snapshot.seloUh || 'GERAL';
-            if (sinapiEntries.length > 0) {
-              nextPorSelo = mesclarPrecosNoBancoPorSelo(
-                nextPorSelo,
-                seloKey,
-                sinapiEntries
-              );
-            }
-            createdFromExcel += 1;
           }
         } catch (err) {
           fail += 1;

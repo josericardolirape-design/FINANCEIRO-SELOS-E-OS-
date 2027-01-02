@@ -172,6 +172,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
     });
   }, [db.wireMeasurements, db.wireFormula]);
 
+  const wireStats = useMemo(
+    () => analisarCalibracaoHistorica(db.wireMeasurements),
+    [db.wireMeasurements]
+  );
+
   const wcRows = useMemo(() => {
     const total = db.wcSurveys.length;
     const defs = [

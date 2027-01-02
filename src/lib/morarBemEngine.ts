@@ -1366,9 +1366,13 @@ export async function processarLaudoPdf(
   const hdr = extrairHeaderPagina1(pages[0]);
 
   const cpfMatchFn = baseName.match(/(?:^|[_ -])(\d{11})(?:[_ -]|$)/);
-  const cpfRaw = parsedFn.matchedPattern
-    ? parsedFn.cpfLimpo
-    : hdr.cpf || cpfMatchFn?.[1] || '';
+  const cpfInternoPdf = normalizarCpf(hdr.cpf || '');
+  const cpfRaw =
+    cpfInternoPdf.length === 11
+      ? cpfInternoPdf
+      : parsedFn.matchedPattern
+        ? parsedFn.cpfLimpo
+        : hdr.cpf || cpfMatchFn?.[1] || '';
 
   const quadraRaw = (hdr.quadra || '—').trim().toUpperCase();
   const quadra = parsedFn.matchedPattern ? parsedFn.quadra : quadraRaw;
@@ -1452,7 +1456,57 @@ export async function processarLaudoPdf(
 
   // 4) Extrair áreas reais dos cômodos / WC a partir dos serviços e legendas do PDF
   const illustratedEnd = quadroIdx >= 0 ? quadroIdx : pages.length;
-  const { eventos, observacoes } = extrairEventosComLegendas(pages, illustratedEnd);
+  const { eventos, observacoes: obsIlustradas, dataVisita } = extrairEventosComLegendas(
+    pages,
+    illustratedEnd
+  );
+
+  // Captura literal do quadro OBSERVAÇÕES também nas páginas finais (antes das assinaturas)
+  let obsFinal = obsIlustradas;
+  let paginaObservacoes: number | null =
+    pages.find((p) => p.lines.some((l) => /^OBSERVA[ÇC][ÕO]ES\b/i.test(l.text.trim())))?.pageNum ??
+    null;
+  if (!obsFinal) {
+    const collectedObs: string[] = [];
+    for (const page of pages) {
+      const obsIdx = page.lines.findIndex((l) =>
+        /^OBSERVA[ÇC][ÕO]ES\s*:?$/i.test(l.text.trim()) ||
+        /^OBSERVA[ÇC][ÕO]ES\s*:/i.test(l.text.trim())
+      );
+      if (obsIdx < 0) continue;
+      if (paginaObservacoes === null) paginaObservacoes = page.pageNum;
+      const inlineText = page.lines[obsIdx].text
+        .replace(/^OBSERVA[ÇC][ÕO]ES\s*:?\s*/i, '')
+        .trim();
+      if (inlineText) collectedObs.push(inlineText);
+      for (let li = obsIdx + 1; li < page.lines.length; li++) {
+        const txt = page.lines[li].text.trim();
+        if (
+          /^(?:QUADRO\s+RESUMIDO\s+DE\s+SERVI[ÇC]OS|SERVI[ÇC]OS\s+(?:EXTRAS|ADITIVOS)|ASSINATURA|RESPONS[ÁA]VEL\s+T[ÉE]CNICO|P[ÁA]GINA\s+\d+|PROPRIET[ÁA]RIO\s*:)/i.test(
+            txt
+          )
+        ) {
+          break;
+        }
+        if (txt) collectedObs.push(txt);
+      }
+    }
+    obsFinal = collectedObs.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  const observacoes = obsFinal;
+
+  // Detecta presença de blocos SERVIÇOS EXTRAS e SERVIÇOS ADITIVOS no resumo final
+  const extrasMatch = texto.match(
+    /QUANTIDADE\s+DE\s+SERVI[ÇC]OS\s*\(EXTRAS\)\s*:?\s*(\d+)(?:\s+R?\$?\s*([\d.,]+))?/i
+  );
+  const aditivosMatch = texto.match(
+    /QUANTIDADE\s+DE\s+SERVI[ÇC]OS\s*\(ADITIVOS\)\s*:?\s*(\d+)(?:\s+R?\$?\s*([\d.,]+))?/i
+  );
+  const servicosExtrasCount = extrasMatch ? Number(extrasMatch[1]) : undefined;
+  const valorExtras = extrasMatch?.[2] ? converterParaFloat(extrasMatch[2]) : undefined;
+  const servicosAditivosCount = aditivosMatch ? Number(aditivosMatch[1]) : undefined;
+  const valorAditivos = aditivosMatch?.[2] ? converterParaFloat(aditivosMatch[2]) : undefined;
+
   const { ambientes, extraiuReais } = extrairAmbientesReaisDoPdf(eventos, itens);
 
   if (extraiuReais) {
@@ -1509,9 +1563,14 @@ export async function processarLaudoPdf(
     nomeArquivoPdf: file.name,
     leituraPdf: {
       observacoes,
-      paginaObservacoes: pages.find(p => p.lines.some(l => /^OBSERVA[ÇC][ÕO]ES$/i.test(l.text.trim())))?.pageNum ?? null,
+      paginaObservacoes,
       quantidadeDeclarada,
       totalDeclarado: valorFinal,
+      dataVisita: dataVisita || undefined,
+      servicosExtrasCount,
+      valorExtras,
+      servicosAditivosCount,
+      valorAditivos,
     },
     cabecalho: {
       selo,
@@ -1597,7 +1656,7 @@ export function mesclarUnidadesMorarBem(
     if (idx !== undefined && idx >= 0) {
       const ex = result[idx];
       const novaIsExcelOnly = !nova.nomeArquivoPdf && Boolean(nova.osExcelSnapshot);
-      const exHasPdf = Boolean(ex.nomeArquivoPdf) && ex.itens.length > 0;
+      const exHasPdf = Boolean(ex.nomeArquivoPdf);
 
       // Se os dados forem exatamente iguais, preserva o registro intacto (evita escrita no Firestore)
       const sameExcel =

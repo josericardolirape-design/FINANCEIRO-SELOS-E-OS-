@@ -630,7 +630,6 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
               )}
             </div>
           )}
-        </div>
         </div>}
 
       </div>

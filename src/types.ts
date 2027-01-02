@@ -117,6 +117,11 @@ export interface MorarBemUnit {
     paginaObservacoes: number | null;
     quantidadeDeclarada: number | null;
     totalDeclarado: number;
+    dataVisita?: string;
+    valorExtras?: number;
+    valorAditivos?: number;
+    servicosExtrasCount?: number;
+    servicosAditivosCount?: number;
   };
   cabecalho: MorarBemHeader;
   itens: ServiceItem[];
@@ -182,6 +187,16 @@ export interface OsExcelSnapshot {
   cpfLimpo: string;
   seloUh: string;
   proprietario: string;
+  laudo?: string;
+  dataVisita?: string;
+  municipio?: string;
+  nucleo?: string;
+  poligonal?: string;
+  setor?: string;
+  quadra?: string;
+  unidade?: string;
+  lote?: string;
+  cabecalhoLinha3?: boolean;
   totalReportado: number;
   totalCalculado: number;
   erroSoma: number;

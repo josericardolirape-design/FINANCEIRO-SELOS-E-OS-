@@ -48,12 +48,6 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
     if (!top || !main) return;
     if (from === 'top') main.scrollLeft = top.scrollLeft; else top.scrollLeft = main.scrollLeft;
   };
-  useEffect(() => {
-    if (popupOpen) {
-      const t = mainScrollRef.current;
-      if (t) setTableWidth(Math.max(t.scrollWidth, 1200));
-    }
-  }, [popupOpen, filtered, serviceOrder, colFilters, cpfFilter, areaFilter]);
 
   const { rows } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
@@ -124,6 +118,13 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
       return true;
     });
   }, [audited, selectedSelo, subTab, wcFilter, search, cpfFilter, colFilters, areaFilter]);
+
+  useEffect(() => {
+    if (popupOpen) {
+      const t = mainScrollRef.current;
+      if (t) setTableWidth(Math.max(t.scrollWidth, 1200));
+    }
+  }, [popupOpen, filtered, serviceOrder, colFilters, cpfFilter, areaFilter]);
 
   // Catálogo por selo com status VIGENTE / SUPRIMIDO
   const catalogEntries = useMemo(() => {
@@ -463,6 +464,7 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
             </div>
           )}
         </div>
+      )}
 
       {popupOpen && subTab === 'servicos8' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={() => setPopupOpen(false)}>
@@ -531,7 +533,6 @@ export const QuantitativosWcView: React.FC<QuantitativosWcViewProps> = ({ db }) 
             <div className="border-t border-[#E8DFD3] bg-[#FCF9F4] px-4 py-2 text-[11px] text-[#857065]">{filtered.length} registro(s) exibido(s) (filtros aplicados).</div>
           </div>
         </div>
-      )}
       )}
     </div>
   );

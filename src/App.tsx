@@ -11,6 +11,9 @@ import {
   FileSearch,
   MapPin,
   Table2,
+  ChevronDown,
+  ArrowLeft,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -64,38 +67,61 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 
-/** Menu lateral desktop: exatamente 5 itens conforme especificação clean/lean. */
-const NAV_ITEMS: Array<{
+/** Abas secundárias recolhidas dentro do menu discreto "Modo Completo / Avançado". */
+const ADVANCED_MENU_ITEMS: Array<{
   id: AppRoute;
   label: string;
-  shortLabel: string;
+  description: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'Painel Financeiro', shortLabel: 'Painel', icon: LayoutDashboard },
-  { id: 'biblioteca', label: 'Importar Arquivos', shortLabel: 'Arquivos', icon: FolderOpen },
-  { id: 'auditoria', label: 'Auditoria PDF × Excel', shortLabel: 'Auditoria', icon: FileSearch },
-  { id: 'quantitativos', label: 'Quantitativos & WC', shortLabel: 'Quant.', icon: Layers },
-  { id: 'sync', label: 'Nuvem/Config', shortLabel: 'Nuvem', icon: Cloud },
+  {
+    id: 'biblioteca',
+    label: 'Biblioteca & Uploads',
+    description: 'Pastas, laudos e planilha Selos',
+    icon: FolderOpen,
+  },
+  {
+    id: 'poligonais',
+    label: 'Poligonais & Equipe',
+    description: 'Cadastro e deduplicação automática',
+    icon: MapPin,
+  },
+  {
+    id: 'quantitativos',
+    label: 'Quantitativos & WC',
+    description: '8 serviços, WC literal e fios',
+    icon: Layers,
+  },
+  {
+    id: 'relatorios',
+    label: 'Relatórios Comparativos',
+    description: 'Quadros consolidados e impressão',
+    icon: Table2,
+  },
+  {
+    id: 'auditoria',
+    label: 'Auditoria Detalhada CPF',
+    description: 'Conferência legada (tolerância R$ 0,00)',
+    icon: FileSearch,
+  },
+  {
+    id: 'sync',
+    label: 'Nuvem / Config',
+    description: 'Firebase Firestore e backup local',
+    icon: Cloud,
+  },
 ];
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
-  dashboard: 'Auditoria Financeira PDF × Excel',
-  cruzamento: 'Auditoria Financeira PDF × Excel',
-  biblioteca: 'Importar Arquivos',
-  auditoria: 'Auditoria Financeira PDF × Excel',
+  dashboard: 'Visão Executiva',
+  cruzamento: 'Visão Executiva',
+  biblioteca: 'Biblioteca & Uploads',
+  auditoria: 'Auditoria Detalhada CPF',
   quantitativos: 'Quantitativos & WC',
   poligonais: 'Poligonais & Equipe',
   relatorios: 'Relatórios Comparativos',
-  sync: 'Nuvem/Config',
+  sync: 'Nuvem / Config',
 };
-
-/** Barra inferior mobile: exatamente 4 abas. */
-const MOBILE_BOTTOM_TABS: AppRoute[] = [
-  'dashboard',
-  'biblioteca',
-  'auditoria',
-  'sync',
-];
 
 interface ToastState {
   msg: string;
@@ -115,10 +141,33 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
+  const [advancedMenuOpen, setAdvancedMenuOpen] = useState(false);
   const [bibliotecaTab, setBibliotecaTab] = useState<BibliotecaTab>('uploads');
   const [quantTab, setQuantTab] = useState<QuantitativosTab>('resumo8');
   const [activeWireUnitId, setActiveWireUnitId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const advancedMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!advancedMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        advancedMenuRef.current &&
+        !advancedMenuRef.current.contains(e.target as Node)
+      ) {
+        setAdvancedMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAdvancedMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [advancedMenuOpen]);
   const [cloudSync, setCloudSync] = useState<{
     status: 'idle' | 'loading' | 'saving' | 'ok' | 'error';
     message: string;
@@ -569,295 +618,304 @@ export default function App() {
     );
   }
 
+  const isExecutiveView = route === 'dashboard' || route === 'cruzamento';
+
   return (
     <div className="min-h-screen bg-[#FCF9F4] text-[#231611]">
-      <div className="flex min-h-screen">
-        {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-[#E8DFD3] bg-[#FBF6EE] text-[#2D1B14] lg:flex">
-          <div className="flex h-16 items-center gap-3 border-b border-[#E8DFD3] px-5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D94826] text-white font-display text-sm font-extrabold shadow-sm">
+      {/* Barra superior limpa: 3 zonas (Marca · Modo Completo/Avançado · Nuvem) */}
+      <header className="no-print sticky top-0 z-30 border-b border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6">
+          {/* Zona 1: Marca em 1 linha */}
+          <button
+            type="button"
+            onClick={() => {
+              setRoute('dashboard');
+              setAdvancedMenuOpen(false);
+            }}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#D94826] font-display text-xs font-extrabold text-white">
               OS
-            </div>
-            <div className="min-w-0">
-              <p className="truncate font-display text-sm font-extrabold leading-tight tracking-tight text-[#2D1B14]">
-                Análise Serviços OS
-              </p>
-              <p className="truncate text-[11px] text-[#857065]">
-                Decisão rápida · Teto R$ 16.200
-              </p>
-            </div>
-          </div>
+            </span>
+            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#2D1B14]">
+              Análise Serviços OS
+            </span>
+          </button>
 
-          <nav className="flex-1 space-y-1 p-3" aria-label="Navegação principal">
-            {NAV_ITEMS.map((item) => {
-              const active =
-                route === item.id ||
-                (item.id === 'dashboard' && route === 'cruzamento');
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setRoute(item.id)}
-                  className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition-all whitespace-nowrap ${
-                    active
-                      ? 'bg-[#D94826] text-white shadow-sm'
-                      : 'text-[#5E4B42] hover:bg-[#F2E9DD] hover:text-[#2D1B14]'
+          {/* Zona 2: Menu discreto Modo Completo / Avançado */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div ref={advancedMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={advancedMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setAdvancedMenuOpen((v) => !v)}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  !isExecutiveView || advancedMenuOpen
+                    ? 'border-[#2D1B14] bg-[#2D1B14] text-white'
+                    : 'border-[#D8CBB9] bg-white text-[#5E4B42] hover:bg-[#F5ECE2] hover:text-[#2D1B14]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Modo Completo / Avançado</span>
+                <span className="sm:hidden">Avançado</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                    advancedMenuOpen ? 'rotate-180' : ''
                   }`}
-                >
-                  <item.icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-white' : 'text-[#8E7667]'
-                    }`}
-                  />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="border-t border-[#E8DFD3] p-4 space-y-3">
-            <PWAInstallButton />
-            {user && (
-              <div className="flex items-center gap-2 rounded-xl border border-[#E8DFD3] bg-white px-3 py-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#2B7A4B]" />
-                <p className="truncate text-[11px] font-medium text-[#5E4B42]">
-                  {user.email || user.displayName}
-                </p>
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Main Column */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Top Bar */}
-          <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#E8DFD3] bg-[#FFFDF9]/95 px-4 backdrop-blur-md sm:h-16 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2.5 text-sm">
-              <span className="font-display font-extrabold text-[#2D1B14] lg:hidden whitespace-nowrap shrink-0">
-                Análise OS
-              </span>
-              <span className="text-[#C8B2A2] lg:hidden">/</span>
-              <span className="truncate font-display font-bold text-[#231611] text-[15px]">
-                {ROUTE_TITLES[route]}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <PWAInstallButton compact hideLabelOnXs />
-              <button
-                type="button"
-                onClick={() => setRoute('relatorios')}
-                className="inline-flex min-h-[36px] items-center justify-center rounded-lg p-2 text-[#5E4B42] hover:bg-[#F5ECE2] lg:hidden"
-                aria-label="Relatórios"
-              >
-                <Table2 className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('sync')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E0D3C3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D1B14] hover:bg-[#F9F3EC] whitespace-nowrap"
-              >
-                <Cloud className="h-4 w-4 text-[#2B7A4B]" />
-                <span className="hidden sm:inline">
-                  {user ? 'Firestore ativo' : 'Conectar Nuvem'}
-                </span>
-              </button>
-            </div>
-          </header>
-
-          {/* Main Content */}
-          <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-5 pb-24 sm:px-6 lg:py-6 lg:pb-10">
-            {(route === 'dashboard' || route === 'cruzamento') && (
-              <PainelFinanceiroView
-                db={db}
-                onOpenAuditoria={(st) => {
-                  setAuditoriaStatusFilter(st || 'TODOS');
-                  setRoute('auditoria');
-                }}
-                onOpenImportar={() => {
-                  setBibliotecaTab('uploads');
-                  setRoute('biblioteca');
-                }}
-                onToast={showToast}
-              />
-            )}
-            {route === 'auditoria' && (
-              <AuditoriaCpfView
-                db={db}
-                initialStatus={auditoriaStatusFilter}
-                onChange={setDb}
-                onToast={showToast}
-              />
-            )}
-            {route === 'biblioteca' && (
-              <BibliotecaView
-                db={db}
-                initialTab={bibliotecaTab}
-                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
-                  updateDb({ morarBemUnits })
-                }
-                onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
-                  updateDb({ selosRecords })
-                }
-                onUpdateSinapi={(
-                  sinapiBanco: Record<string, SinapiPriceEntry>
-                ) => updateDb({ sinapiBanco })}
-                onUpdateSinapiPorSelo={(
-                  sinapiPorSelo: Record<
-                    string,
-                    Record<string, SinapiPriceEntry>
-                  >
-                ) => updateDb({ sinapiPorSelo })}
-                onBatchImport={({
-                  selosRecords,
-                  morarBemUnits,
-                  sinapiBanco,
-                  sinapiPorSelo,
-                }) => {
-                  setDb((prev) => {
-                    const mergedSelos =
-                      selosRecords.length > 0
-                        ? (() => {
-                            const map = new Map<string, SelosRecord>();
-                            const keyOf = (r: SelosRecord) => {
-                              const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
-                              if (cpf.length === 11) return `cpf:${cpf}`;
-                              return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
-                            };
-                            for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
-                            for (const n of selosRecords) {
-                              const k = keyOf(n);
-                              const ex = map.get(k);
-                              map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
-                            }
-                            return Array.from(map.values());
-                          })()
-                        : prev.selosRecords;
-                    return {
-                      ...prev,
-                      selosRecords: mergedSelos,
-                      morarBemUnits:
-                        morarBemUnits.length > 0
-                          ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                          : prev.morarBemUnits,
-                      sinapiBanco,
-                      sinapiPorSelo,
-                      lastModified: new Date().toISOString(),
-                    };
-                  });
-                }}
-                onSendToWireCalc={(u) => {
-                  setActiveWireUnitId(u.id);
-                  setQuantTab('fios');
-                  setRoute('quantitativos');
-                  showToast(
-                    `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
-                    'info'
-                  );
-                }}
-                onLinkToSelos={handleLinkUnitToSelos}
-                onGoToAudit={() => {
-                  setAuditoriaStatusFilter('TODOS');
-                  setRoute('auditoria');
-                }}
-                onToast={showToast}
-              />
-            )}
-            {route === 'poligonais' && (
-              <PoligonaisView
-                db={db}
-                onChangePoligonais={(poligonais: PoligonalRecord[]) =>
-                  updateDb({ poligonais })
-                }
-                onToast={showToast}
-              />
-            )}
-            {route === 'quantitativos' && (
-              <QuantitativosView
-                db={db}
-                initialTab={quantTab}
-                activeWireUnitId={activeWireUnitId}
-                onChangeFormula={(wireFormula: WireFormulaParams) =>
-                  updateDb({ wireFormula })
-                }
-                onChangeHistory={(wireMeasurements: WireMeasurement[]) =>
-                  updateDb({ wireMeasurements })
-                }
-                onChangeWcSurveys={(wcSurveys: WcSurveyRecord[]) =>
-                  updateDb({ wcSurveys })
-                }
-                onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
-                  updateDb({ morarBemUnits })
-                }
-                onToast={showToast}
-              />
-            )}
-            {route === 'relatorios' && (
-              <ReportsView db={db} onToast={showToast} />
-            )}
-            {route === 'sync' && (
-              <div className="space-y-6">
-                <div className="flex flex-wrap gap-2 rounded-2xl border border-[#E8DFD3] bg-white p-4">
-                  <button
-                    type="button"
-                    onClick={() => setRoute('poligonais')}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-4 text-xs font-bold text-[#2D1B14] hover:bg-[#F3E9DC]"
-                  >
-                    <MapPin className="h-4 w-4 text-[#D94826]" />
-                    <span>Cadastro de Poligonais &amp; Equipe</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRoute('relatorios')}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-4 text-xs font-bold text-[#2D1B14] hover:bg-[#F3E9DC]"
-                  >
-                    <Table2 className="h-4 w-4 text-[#2B7A4B]" />
-                    <span>Relatórios Comparativos</span>
-                  </button>
-                </div>
-                <SyncView
-                  db={db}
-                  user={user}
-                  cloudSync={cloudSync}
-                  onSignIn={handleLogin}
-                  onSignOut={handleLogout}
-                  onPushFirestore={handlePushFirestore}
-                  onPullFirestore={handlePullFirestore}
-                  onReplaceDb={(next) => setDb(next)}
-                  onToast={showToast}
                 />
-              </div>
-            )}
-          </main>
-        </div>
-      </div>
+              </button>
 
-      {/* Mobile Fixed Bottom Tab Bar (exatamente 4 abas) */}
-      <nav
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md pb-safe lg:hidden"
-        aria-label="Navegação inferior"
-      >
-        {MOBILE_BOTTOM_TABS.map((id) => {
-          const item = NAV_ITEMS.find((n) => n.id === id)!;
-          const active =
-            route === id || (id === 'dashboard' && route === 'cruzamento');
-          return (
+              {advancedMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-[#E8DFD3] bg-white shadow-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setRoute('dashboard');
+                      setAdvancedMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 border-b border-[#EFE7DC] px-4 py-2.5 text-left transition-colors ${
+                      isExecutiveView ? 'bg-[#FDF0EC] text-[#9C2F16]' : 'hover:bg-[#FCF9F4] text-[#2D1B14]'
+                    }`}
+                  >
+                    <LayoutDashboard className="h-4 w-4 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold">Visão Executiva</p>
+                      <p className="text-[11px] text-[#7D6859]">Semáforo de Estouro (tela principal)</p>
+                    </div>
+                  </button>
+
+                  <div className="py-1">
+                    {ADVANCED_MENU_ITEMS.map((item) => {
+                      const active = route === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setRoute(item.id);
+                            setAdvancedMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+                            active
+                              ? 'bg-[#F5ECE2] text-[#2D1B14]'
+                              : 'text-[#5E4B42] hover:bg-[#FCF9F4] hover:text-[#2D1B14]'
+                          }`}
+                        >
+                          <item.icon className="h-4 w-4 shrink-0 text-[#8E7667]" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold">{item.label}</p>
+                            <p className="truncate text-[11px] text-[#857065]">{item.description}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <PWAInstallButton compact hideLabelOnXs />
+
+            {/* Zona 3: Ação primária de nuvem */}
             <button
-              key={id}
               type="button"
-              onClick={() => setRoute(id)}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 transition-colors ${
-                active ? 'text-[#D94826]' : 'text-[#857065]'
-              }`}
+              onClick={() => {
+                setRoute('sync');
+                setAdvancedMenuOpen(false);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 text-xs font-semibold text-[#2D1B14] transition-colors hover:bg-[#F5ECE2] whitespace-nowrap shrink-0"
             >
-              <item.icon className="h-5 w-5" />
-              <span className="text-[10px] font-semibold tracking-tight">
-                {item.shortLabel}
+              <Cloud className="h-3.5 w-3.5 text-[#2B7A4B]" />
+              <span className="hidden md:inline">
+                {user ? 'Firestore ativo' : 'Conectar Nuvem'}
               </span>
             </button>
-          );
-        })}
-      </nav>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1380px] px-4 py-5 pb-12 sm:px-6 lg:py-6">
+        {!isExecutiveView && (
+          <div className="no-print mb-4 flex items-center justify-between gap-3 border-b border-[#E8DFD3] pb-3">
+            <button
+              type="button"
+              onClick={() => setRoute('dashboard')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D94826] hover:underline whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Voltar para Visão Executiva (Semáforo)</span>
+            </button>
+            <span className="text-xs font-medium text-[#7D6859] whitespace-nowrap">
+              Modo Avançado · {ROUTE_TITLES[route]}
+            </span>
+          </div>
+        )}
+
+        {isExecutiveView && (
+          <PainelFinanceiroView
+            db={db}
+            onUpdateTeto={(tetoPrograma) => updateDb({ tetoPrograma })}
+            onBatchImport={({ morarBemUnits, sinapiBanco, sinapiPorSelo }) => {
+              setDb((prev) => ({
+                ...prev,
+                morarBemUnits:
+                  morarBemUnits.length > 0
+                    ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
+                    : prev.morarBemUnits,
+                sinapiBanco,
+                sinapiPorSelo,
+                lastModified: new Date().toISOString(),
+              }));
+            }}
+            onUpdateUnitValorPago={(unitId, valorPago) => {
+              setDb((prev) => ({
+                ...prev,
+                morarBemUnits: prev.morarBemUnits.map((u) =>
+                  u.id === unitId
+                    ? { ...u, valorPago, updatedAt: new Date().toISOString() }
+                    : u
+                ),
+                lastModified: new Date().toISOString(),
+              }));
+            }}
+            onToast={showToast}
+          />
+        )}
+        {route === 'auditoria' && (
+          <AuditoriaCpfView
+            db={db}
+            initialStatus={auditoriaStatusFilter}
+            onChange={setDb}
+            onToast={showToast}
+          />
+        )}
+        {route === 'biblioteca' && (
+          <BibliotecaView
+            db={db}
+            initialTab={bibliotecaTab}
+            onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+              updateDb({ morarBemUnits })
+            }
+            onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
+              updateDb({ selosRecords })
+            }
+            onUpdateSinapi={(
+              sinapiBanco: Record<string, SinapiPriceEntry>
+            ) => updateDb({ sinapiBanco })}
+            onUpdateSinapiPorSelo={(
+              sinapiPorSelo: Record<
+                string,
+                Record<string, SinapiPriceEntry>
+              >
+            ) => updateDb({ sinapiPorSelo })}
+            onBatchImport={({
+              selosRecords,
+              morarBemUnits,
+              sinapiBanco,
+              sinapiPorSelo,
+            }) => {
+              setDb((prev) => {
+                const mergedSelos =
+                  selosRecords.length > 0
+                    ? (() => {
+                        const map = new Map<string, SelosRecord>();
+                        const keyOf = (r: SelosRecord) => {
+                          const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
+                          if (cpf.length === 11) return `cpf:${cpf}`;
+                          return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
+                        };
+                        for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
+                        for (const n of selosRecords) {
+                          const k = keyOf(n);
+                          const ex = map.get(k);
+                          map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
+                        }
+                        return Array.from(map.values());
+                      })()
+                    : prev.selosRecords;
+                return {
+                  ...prev,
+                  selosRecords: mergedSelos,
+                  morarBemUnits:
+                    morarBemUnits.length > 0
+                      ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
+                      : prev.morarBemUnits,
+                  sinapiBanco,
+                  sinapiPorSelo,
+                  lastModified: new Date().toISOString(),
+                };
+              });
+            }}
+            onSendToWireCalc={(u) => {
+              setActiveWireUnitId(u.id);
+              setQuantTab('fios');
+              setRoute('quantitativos');
+              showToast(
+                `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
+                'info'
+              );
+            }}
+            onLinkToSelos={handleLinkUnitToSelos}
+            onGoToAudit={() => {
+              setAuditoriaStatusFilter('TODOS');
+              setRoute('dashboard');
+            }}
+            onToast={showToast}
+          />
+        )}
+        {route === 'poligonais' && (
+          <PoligonaisView
+            db={db}
+            onChangePoligonais={(poligonais: PoligonalRecord[]) =>
+              updateDb({ poligonais })
+            }
+            onToast={showToast}
+          />
+        )}
+        {route === 'quantitativos' && (
+          <QuantitativosView
+            db={db}
+            initialTab={quantTab}
+            activeWireUnitId={activeWireUnitId}
+            onChangeFormula={(wireFormula: WireFormulaParams) =>
+              updateDb({ wireFormula })
+            }
+            onChangeHistory={(wireMeasurements: WireMeasurement[]) =>
+              updateDb({ wireMeasurements })
+            }
+            onChangeWcSurveys={(wcSurveys: WcSurveyRecord[]) =>
+              updateDb({ wcSurveys })
+            }
+            onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
+              updateDb({ morarBemUnits })
+            }
+            onToast={showToast}
+          />
+        )}
+        {route === 'relatorios' && (
+          <ReportsView db={db} onToast={showToast} />
+        )}
+        {route === 'sync' && (
+          <SyncView
+            db={db}
+            user={user}
+            cloudSync={cloudSync}
+            onSignIn={handleLogin}
+            onSignOut={handleLogout}
+            onPushFirestore={handlePushFirestore}
+            onPullFirestore={handlePullFirestore}
+            onReplaceDb={(next) => setDb(next)}
+            onToast={showToast}
+          />
+        )}
+      </main>
 
       {/* Toast Notification */}
       {toast && (
