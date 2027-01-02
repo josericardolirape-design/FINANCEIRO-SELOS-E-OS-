@@ -4,6 +4,13 @@ import { formatarSeloUhCodigo, parseNomeArquivoLaudo } from './morarBemEngine';
 /** Tolerância exclusiva da auditoria pré-execução (não altera os helpers legados de R$ 0,00). */
 export const PRE_EXEC_TOLERANCIA = 0.05;
 
+/** Critérios de grande divergência Excel × PDF que indicam planilha espelho desatualizada. */
+export const PLANILHA_DESATUALIZADA_PCT = 30;
+export const PLANILHA_DESATUALIZADA_VALOR = 2000;
+export const PLANILHA_DESATUALIZADA_TAG = '⚠️ PLANILHA DESATUALIZADA (Excel ≠ PDF)';
+export const PLANILHA_DESATUALIZADA_MSG =
+  'O PDF reflete um escopo diferente do Excel — cobre a planilha espelho atualizada antes da execução.';
+
 export type PreExecStatus = 'VERDE' | 'VERMELHO' | 'AMARELO';
 export type PreExecParTipo = 'PAR_COMPLETO' | 'SO_PDF' | 'SO_EXCEL';
 export type BasicGroupStatus =
@@ -207,6 +214,10 @@ export interface PreExecAuditRow {
   /** Diferença contra o Teto Orçamentário Padrão configurado. */
   diferencaTeto: number;
   acimaDoTeto: boolean;
+  /** Diferença percentual absoluta entre Excel e PDF (referência: PDF). */
+  diferencaPercentual: number | null;
+  /** Verdadeiro quando |Excel − PDF| > 30% ou > R$ 2.000,00 em par completo. */
+  planilhaDesatualizada: boolean;
   status: PreExecStatus;
   statusLabel: string;
   motivoAlerta: string;
@@ -681,6 +692,8 @@ export function buildPreExecAudit(
     let status: PreExecStatus;
     let statusLabel: string;
     let diferenca: number;
+    let diferencaPercentual: number | null = null;
+    let planilhaDesatualizada = false;
     let refValorTeto = 0;
     const motivos: string[] = [];
 
@@ -688,12 +701,23 @@ export function buildPreExecAudit(
       parTipo = 'PAR_COMPLETO';
       diferenca = round2(valorExcelCalc - valorPdfCalc);
       refValorTeto = valorExcelCalc;
-      const totalDivergente = Math.abs(diferenca) > PRE_EXEC_TOLERANCIA;
+      const absDiff = Math.abs(diferenca);
+      const baseRef = valorPdfCalc > 0 ? valorPdfCalc : valorExcelCalc;
+      diferencaPercentual = baseRef > 0 ? round2((absDiff / baseRef) * 100) : 0;
+      planilhaDesatualizada =
+        absDiff > PLANILHA_DESATUALIZADA_VALOR ||
+        diferencaPercentual > PLANILHA_DESATUALIZADA_PCT;
+      const totalDivergente = absDiff > PRE_EXEC_TOLERANCIA;
       const acimaTeto = valorExcelCalc > tetoPadrao + PRE_EXEC_TOLERANCIA;
 
+      if (planilhaDesatualizada) {
+        motivos.push(PLANILHA_DESATUALIZADA_TAG);
+      }
       if (totalDivergente) {
         motivos.push(
-          `Excel ≠ PDF (${diferenca > 0 ? '+' : ''}${formatBRLShort(diferenca)})`
+          `Excel ≠ PDF (${diferenca > 0 ? '+' : ''}${formatBRLShort(diferenca)}${
+            diferencaPercentual !== null ? ` · ${diferencaPercentual.toFixed(1).replace('.', ',')}%` : ''
+          })`
         );
       }
       if (divergenciasUnitarioCount > 0) {
@@ -786,6 +810,8 @@ export function buildPreExecAudit(
       diferenca,
       diferencaTeto: round2(refValorTeto - tetoPadrao),
       acimaDoTeto: refValorTeto > tetoPadrao + PRE_EXEC_TOLERANCIA,
+      diferencaPercentual,
+      planilhaDesatualizada,
       status,
       statusLabel,
       motivoAlerta,
@@ -832,6 +858,8 @@ export function buildPreExecAudit(
       diferenca: difTeto,
       diferencaTeto: difTeto,
       acimaDoTeto: acima,
+      diferencaPercentual: null,
+      planilhaDesatualizada: false,
       status: 'AMARELO',
       statusLabel: 'SÓ EXCEL (SEM PDF)',
       motivoAlerta: acima

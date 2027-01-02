@@ -5,11 +5,13 @@ import {
   formatarSeloSemZeros,
   mascararCpfLgpd,
   normalizarCpf11,
+  PLANILHA_DESATUALIZADA_TAG,
   PRE_EXEC_TOLERANCIA,
 } from '../lib/preExecAudit';
 import { extrairOsExcelPorCpf } from '../lib/osAuditEngine';
 import { mesclarUnidadesMorarBem } from '../lib/morarBemEngine';
 import { createEmptyDatabase } from '../lib/db';
+import { buildEtapa2Audit } from '../lib/etapa2Audit';
 
 function makeBaseUnit(overrides = {}) {
   const now = '2027-01-02T00:00:00.000Z';
@@ -417,5 +419,210 @@ describe('Auditoria Pré-Execução (Semáforo de Estouro)', () => {
     expect(res.summary.totalSelos).toBe(1);
     expect(res.summary.valorTotalProjetado).toBe(1000);
     expect(res.summary.orcamentoTotalTeto).toBe(16200);
+  });
+
+  test('classifica automaticamente como PLANILHA DESATUALIZADA quando |Excel - PDF| > 30% ou > R$ 2.000,00', () => {
+    const db = createEmptyDatabase();
+
+    // Caso 1: > 30% mesmo com valor absoluto < R$ 2.000,00 (PDF = 1000, Excel = 1350 -> 35%)
+    const uPct = makeBaseUnit({
+      id: 'u-pct',
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, totalCalculado: 1350, totalReportado: 1350 },
+    });
+    db.morarBemUnits = [uPct];
+    const rowPct = buildPreExecAudit(db, 16200).rows[0];
+    expect(rowPct.planilhaDesatualizada).toBe(true);
+    expect(rowPct.diferencaPercentual).toBe(35);
+    expect(rowPct.motivoAlerta.startsWith(PLANILHA_DESATUALIZADA_TAG)).toBe(true);
+
+    // Caso 2: > R$ 2.000,00 mesmo com percentual <= 30% (PDF = 10000, Excel = 12200 -> 22% / +R$ 2.200)
+    const uVal = makeBaseUnit({
+      id: 'u-val',
+      valorOriginal: 10000,
+      leituraPdf: { observacoes: '', paginaObservacoes: 6, quantidadeDeclarada: 7, totalDeclarado: 10000 },
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, totalCalculado: 12200, totalReportado: 12200 },
+    });
+    db.morarBemUnits = [uVal];
+    const rowVal = buildPreExecAudit(db, 16200).rows[0];
+    expect(rowVal.planilhaDesatualizada).toBe(true);
+    expect(rowVal.diferencaPercentual).toBe(22);
+    expect(rowVal.motivoAlerta).toContain(PLANILHA_DESATUALIZADA_TAG);
+
+    // Caso 3: <= 30% e <= R$ 2.000,00 -> não recebe a tag
+    const uSmall = makeBaseUnit({
+      id: 'u-small',
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, totalCalculado: 1200, totalReportado: 1200 },
+    });
+    db.morarBemUnits = [uSmall];
+    const rowSmall = buildPreExecAudit(db, 16200).rows[0];
+    expect(rowSmall.planilhaDesatualizada).toBe(false);
+    expect(rowSmall.diferencaPercentual).toBe(20);
+    expect(rowSmall.motivoAlerta).not.toContain(PLANILHA_DESATUALIZADA_TAG);
+
+    // Caso 4: Sem par (Só PDF) -> não dispara
+    const uOnlyPdf = makeBaseUnit({ id: 'u-only-pdf', osExcelSnapshot: undefined });
+    db.morarBemUnits = [uOnlyPdf];
+    const rowOnlyPdf = buildPreExecAudit(db, 16200).rows[0];
+    expect(rowOnlyPdf.planilhaDesatualizada).toBe(false);
+    expect(rowOnlyPdf.diferencaPercentual).toBeNull();
+  });
+});
+
+describe('Etapa 2 — Leitura de Croqui, Áreas, WC e Fiação', () => {
+  test('compara áreas extraídas do croqui/ambientes com o quadro resumido e detecta dimensões', () => {
+    const db = createEmptyDatabase();
+    const u = makeBaseUnit({
+      ambientes: [
+        { id: 'a1', nome: 'SALA', areaM2: 12, rebocoM2: 20, pinturaM2: 20, ehBanheiro: false },
+        { id: 'a2', nome: 'COZINHA', areaM2: 8, rebocoM2: 10, pinturaM2: 10, ehBanheiro: false },
+        { id: 'a3', nome: 'WC', areaM2: 3, rebocoM2: 0, pinturaM2: 0, ehBanheiro: true },
+      ],
+      itens: [
+        { id: 'p1', codigoSinapi: '87246', categoria: 'PISO', descricao: 'Revestimento de piso cerâmico 3,00x4,00m', unidade: 'M²', quantidade: 23.5, valorUnitario: 60, valorTotal: 1410 },
+        { id: 'r1', codigoSinapi: '87535', categoria: 'REVESTIMENTOS', descricao: 'Reboco interno', unidade: 'M²', quantidade: 30, valorUnitario: 50, valorTotal: 1500 },
+        { id: 'pt1', codigoSinapi: '88489', categoria: 'PINTURA', descricao: 'Pintura látex', unidade: 'M²', quantidade: 50, valorUnitario: 20, valorTotal: 1000 },
+        { id: 'f1', codigoSinapi: '96111', categoria: 'FORRO PVC', descricao: 'Forro PVC', unidade: 'M²', quantidade: 23, valorUnitario: 40, valorTotal: 920 },
+      ],
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, itens: [] },
+    });
+    db.morarBemUnits = [u];
+    const row = buildPreExecAudit(db, 16200).rows[0];
+    const etapa2 = buildEtapa2Audit(row);
+
+    expect(etapa2.temCroquiExplicito).toBe(true);
+    expect(etapa2.origemAreas).toBe('AMBIENTES_PDF');
+    expect(etapa2.areaTotalCroquiM2).toBe(23);
+    expect(etapa2.dimensoesDetectadas.length).toBeGreaterThan(0);
+
+    const piso = etapa2.areasComparativo.find((r) => r.id === 'piso');
+    const reboco = etapa2.areasComparativo.find((r) => r.id === 'reboco');
+    const pintura = etapa2.areasComparativo.find((r) => r.id === 'pintura');
+    const wcParede = etapa2.areasComparativo.find((r) => r.id === 'wc_parede');
+    expect(piso?.status).toBe('OK');
+    expect(reboco?.status).toBe('OK');
+    expect(pintura?.status).toBe('DIVERGENTE');
+    expect(pintura?.diferenca).toBe(20);
+    expect(wcParede?.status).toBe('SEM_COTA');
+    expect(wcParede?.detalhe).toContain('3,00 m²');
+  });
+
+  test('marca SEM_COTA e não inventa medidas quando há apenas template padrão sem extração', () => {
+    const db = createEmptyDatabase();
+    const u = makeBaseUnit({
+      ambientes: [
+        { id: 't1', nome: 'Sala', areaM2: 12, rebocoM2: 0, pinturaM2: 0, ehBanheiro: false },
+        { id: 't2', nome: 'Cozinha', areaM2: 8, rebocoM2: 0, pinturaM2: 0, ehBanheiro: false },
+        { id: 't3', nome: 'Quarto 01', areaM2: 10, rebocoM2: 0, pinturaM2: 0, ehBanheiro: false },
+        { id: 't4', nome: 'Banheiro / WC', areaM2: 3, rebocoM2: 0, pinturaM2: 0, ehBanheiro: true },
+      ],
+    });
+    db.morarBemUnits = [u];
+    const row = buildPreExecAudit(db, 16200).rows[0];
+    const etapa2 = buildEtapa2Audit(row);
+
+    expect(etapa2.temCroquiExplicito).toBe(false);
+    expect(etapa2.origemAreas).toBe('ESTIMATIVA_PADRAO');
+    expect(etapa2.areaTotalCroquiM2).toBeNull();
+    expect(etapa2.areasComparativo.every((a) => a.status === 'SEM_COTA')).toBe(true);
+  });
+
+  test('audita WC: SIM, NÃO (risco de estouro) e RECUSADO PELO MORADOR (com e sem economia potencial)', () => {
+    const db = createEmptyDatabase();
+
+    // 1) SIM: item hidráulico/sanitário presente sem recusa
+    db.morarBemUnits = [makeBaseUnit()];
+    const wcSim = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).wc;
+    expect(wcSim.vereditoLabel).toBe('SIM');
+    expect(wcSim.economiaPotencial).toBe(false);
+    expect(wcSim.riscoEstouro).toBe(false);
+
+    // 2) NÃO: sem itens de WC e sem recusa -> risco de estouro
+    const noWcUnit = makeBaseUnit();
+    noWcUnit.itens = noWcUnit.itens.filter((i) => i.codigoSinapi !== '86888');
+    db.morarBemUnits = [noWcUnit];
+    const wcNao = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).wc;
+    expect(wcNao.vereditoLabel).toBe('NÃO');
+    expect(wcNao.riscoEstouro).toBe(true);
+
+    // 3) RECUSADO PELO MORADOR sem itens
+    const refusedClean = makeBaseUnit({
+      leituraPdf: {
+        observacoes: 'Morador não deseja intervenção no banheiro pois já foi reformado.',
+        paginaObservacoes: 6,
+        quantidadeDeclarada: 6,
+        totalDeclarado: 700,
+      },
+    });
+    refusedClean.itens = refusedClean.itens.filter((i) => i.codigoSinapi !== '86888');
+    db.morarBemUnits = [refusedClean];
+    const wcRefOk = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).wc;
+    expect(wcRefOk.vereditoLabel).toBe('RECUSADO PELO MORADOR');
+    expect(wcRefOk.economiaPotencial).toBe(false);
+    expect(wcRefOk.riscoEstouro).toBe(false);
+
+    // 4) RECUSADO PELO MORADOR com itens orçados -> economia potencial
+    const refusedWithItems = makeBaseUnit({
+      leituraPdf: {
+        observacoes: 'Morador recusou reforma do WC e pediu para manter como está.',
+        paginaObservacoes: 6,
+        quantidadeDeclarada: 7,
+        totalDeclarado: 1000,
+      },
+    });
+    db.morarBemUnits = [refusedWithItems];
+    const wcRefEcon = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).wc;
+    expect(wcRefEcon.vereditoLabel).toBe('RECUSADO PELO MORADOR');
+    expect(wcRefEcon.economiaPotencial).toBe(true);
+    expect(wcRefEcon.valorEconomiaPotencial).toBe(300);
+  });
+
+  test('audita instalações elétricas: COMPATIVEL, RECUSADO_PELO_MORADOR e ECONOMIA_POTENCIAL', () => {
+    const db = createEmptyDatabase();
+
+    // 1) COMPATIVEL: fiação 1,5 + 2,5 + eletroduto 91834 + QDC 101876 + disjuntor
+    const elecOk = makeBaseUnit({
+      itens: [
+        { id: 'e1', codigoSinapi: '91924', categoria: 'ELÉTRICA', descricao: 'Cabo flexível 1,5mm²', unidade: 'M', quantidade: 30, valorUnitario: 5, valorTotal: 150 },
+        { id: 'e2', codigoSinapi: '91926', categoria: 'ELÉTRICA', descricao: 'Cabo flexível 2,5mm²', unidade: 'M', quantidade: 40, valorUnitario: 7, valorTotal: 280 },
+        { id: 'e3', codigoSinapi: '91834', categoria: 'ELÉTRICA', descricao: 'Eletroduto PVC 25mm', unidade: 'M', quantidade: 25, valorUnitario: 6, valorTotal: 150 },
+        { id: 'e4', codigoSinapi: '101876', categoria: 'ELÉTRICA', descricao: 'Quadro de distribuição QDC', unidade: 'UN', quantidade: 1, valorUnitario: 120, valorTotal: 120 },
+        { id: 'e5', codigoSinapi: '93653', categoria: 'ELÉTRICA', descricao: 'Disjuntor monopolar 16A', unidade: 'UN', quantidade: 3, valorUnitario: 25, valorTotal: 75 },
+      ],
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, itens: [] },
+    });
+    db.morarBemUnits = [elecOk];
+    const elCompat = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).eletrica;
+    expect(elCompat.veredito).toBe('COMPATIVEL');
+    expect(elCompat.valorTotalEletrica).toBe(775);
+
+    // 2) RECUSADO_PELO_MORADOR sem itens
+    const elecRefClean = makeBaseUnit({
+      leituraPdf: {
+        observacoes: 'Morador dispensou a troca da fiação elétrica por estar em bom estado.',
+        paginaObservacoes: 6,
+        quantidadeDeclarada: 5,
+        totalDeclarado: 500,
+      },
+      itens: makeBaseUnit().itens.filter((i) => i.codigoSinapi !== '91924'),
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, itens: [] },
+    });
+    db.morarBemUnits = [elecRefClean];
+    const elRefOk = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).eletrica;
+    expect(elRefOk.veredito).toBe('RECUSADO_PELO_MORADOR');
+
+    // 3) ECONOMIA_POTENCIAL: recusa explícita com itens elétricos orçados
+    const elecRefWithItems = makeBaseUnit({
+      leituraPdf: {
+        observacoes: 'Morador não autorizou intervenção elétrica.',
+        paginaObservacoes: 6,
+        quantidadeDeclarada: 7,
+        totalDeclarado: 1000,
+      },
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, itens: [] },
+    });
+    db.morarBemUnits = [elecRefWithItems];
+    const elEcon = buildEtapa2Audit(buildPreExecAudit(db, 16200).rows[0]).eletrica;
+    expect(elEcon.veredito).toBe('ECONOMIA_POTENCIAL');
+    expect(elEcon.valorTotalEletrica).toBe(100);
   });
 });

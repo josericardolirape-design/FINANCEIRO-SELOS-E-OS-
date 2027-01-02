@@ -24,6 +24,8 @@ import { formatCurrencyBRL, uid } from '../lib/db';
 import {
   buildPreExecAudit,
   normalizarCpf11,
+  PLANILHA_DESATUALIZADA_MSG,
+  PLANILHA_DESATUALIZADA_TAG,
   PRE_EXEC_TOLERANCIA,
   type PreExecAuditRow,
   type PreExecStatus,
@@ -873,7 +875,7 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
         );
       })()}
 
-      {/* 3. 4 Cards de Resumo do Lote */}
+      {/* 3. 4 Cards de Resumo do Lote (Valor Financeiro em destaque) */}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
@@ -888,14 +890,15 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
           }`}
         >
           <p className="text-xs font-medium text-[#6E5A50]">Total Analisado</p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#2D1B14] tabular-nums">
-            {summary.totalSelos}
+          <p className="mt-2 font-mono text-xl font-bold text-[#2D1B14] tabular-nums xl:text-2xl">
+            {formatCurrencyBRL(summary.valorTotalProjetado)}
           </p>
           <p className="mt-1 text-xs text-[#7D6859] tabular-nums">
+            {summary.totalSelos} OS
             {summary.divergenciasUnitarioTotal > 0
-              ? `${summary.divergenciasUnitarioTotal} div. preço unit. · `
+              ? ` · ${summary.divergenciasUnitarioTotal} div. preço unit.`
               : ''}
-            Teto {formatCurrencyBRL(summary.tetoPadrao)}
+            {` · Teto ${formatCurrencyBRL(summary.tetoPadrao)}`}
           </p>
         </button>
 
@@ -915,11 +918,11 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             <span>Dentro do Orçamento</span>
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#1F5A37] tabular-nums">
-            {summary.dentroOrcamentoQtd}
-          </p>
-          <p className="mt-1 font-mono text-xs text-[#3C7453] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-bold text-[#1F5A37] tabular-nums xl:text-2xl">
             {formatCurrencyBRL(summary.dentroOrcamentoValor)}
+          </p>
+          <p className="mt-1 text-xs text-[#3C7453] tabular-nums">
+            {summary.dentroOrcamentoQtd} {summary.dentroOrcamentoQtd === 1 ? 'selo' : 'selos'}
           </p>
         </button>
 
@@ -939,11 +942,11 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>Fora / Risco de Estouro</span>
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#991B1B] tabular-nums">
-            {summary.foraOuRiscoQtd}
-          </p>
-          <p className="mt-1 font-mono text-xs text-[#A33630] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-bold text-[#991B1B] tabular-nums xl:text-2xl">
             {formatCurrencyBRL(summary.foraOuRiscoValor)}
+          </p>
+          <p className="mt-1 text-xs text-[#A33630] tabular-nums">
+            {summary.foraOuRiscoQtd} {summary.foraOuRiscoQtd === 1 ? 'selo' : 'selos'}
           </p>
         </button>
 
@@ -963,11 +966,11 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
             <Clock className="h-3.5 w-3.5 shrink-0" />
             <span>Sem Par (Só PDF / Só Excel)</span>
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#8A500B] tabular-nums">
-            {summary.semParQtd}
+          <p className="mt-2 font-mono text-xl font-bold text-[#8A500B] tabular-nums xl:text-2xl">
+            {formatCurrencyBRL(summary.semParValor)}
           </p>
-          <p className="mt-1 font-mono text-xs text-[#9A631B] tabular-nums">
-            {formatCurrencyBRL(summary.semParValor)} · {summary.soPdfQtd} PDF / {summary.soExcelQtd} XLS
+          <p className="mt-1 text-xs text-[#9A631B] tabular-nums">
+            {summary.semParQtd} {summary.semParQtd === 1 ? 'selo' : 'selos'} · {summary.soPdfQtd} PDF / {summary.soExcelQtd} XLS
           </p>
         </button>
       </section>
@@ -1148,10 +1151,27 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
                         )}
                       </td>
                       <td
-                        className="max-w-[260px] truncate px-3 py-2.5 text-[#5E4B42]"
-                        title={r.motivoAlerta}
+                        className="max-w-[290px] px-3 py-2.5 text-[#5E4B42]"
+                        title={
+                          r.planilhaDesatualizada
+                            ? `${r.motivoAlerta} — ${PLANILHA_DESATUALIZADA_MSG}`
+                            : r.motivoAlerta
+                        }
                       >
-                        {r.motivoAlerta}
+                        {r.planilhaDesatualizada ? (
+                          <div className="min-w-0 space-y-0.5">
+                            <span className="inline-block rounded border border-[#EAB6AE] bg-[#FDF1EF] px-1.5 py-0.5 text-[10px] font-bold leading-tight text-[#991B1B] whitespace-nowrap">
+                              {PLANILHA_DESATUALIZADA_TAG}
+                            </span>
+                            <p className="truncate text-[11px] text-[#6E5A50]">
+                              {r.motivoAlerta
+                                .replace(`${PLANILHA_DESATUALIZADA_TAG} · `, '')
+                                .replace(PLANILHA_DESATUALIZADA_TAG, '')}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="block truncate">{r.motivoAlerta}</span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <button

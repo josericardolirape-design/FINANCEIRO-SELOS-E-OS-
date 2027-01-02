@@ -6,10 +6,18 @@ import {
   ShieldCheck,
   FileText,
   Layers,
-  Clock,
+  Zap,
+  Droplets,
+  Ruler,
+  Wallet,
 } from 'lucide-react';
 import type { PreExecAuditRow } from '../lib/preExecAudit';
-import { PRE_EXEC_TOLERANCIA } from '../lib/preExecAudit';
+import {
+  PLANILHA_DESATUALIZADA_MSG,
+  PLANILHA_DESATUALIZADA_TAG,
+  PRE_EXEC_TOLERANCIA,
+} from '../lib/preExecAudit';
+import { buildEtapa2Audit } from '../lib/etapa2Audit';
 import { formatCurrencyBRL } from '../lib/db';
 
 interface AuditoriaAvancadaDrawerProps {
@@ -57,7 +65,9 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
       : row.sinapiComparativo;
   }, [row, onlyDivergent]);
 
-  if (!row) return null;
+  const etapa2 = useMemo(() => (row ? buildEtapa2Audit(row) : null), [row]);
+
+  if (!row || !etapa2) return null;
 
   const statusTone =
     row.status === 'VERDE'
@@ -91,26 +101,28 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
         className="flex h-full w-full max-w-[960px] flex-col overflow-hidden border-l border-[#E8DFD3] bg-[#FCF9F4] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header fixo com identificação + resumo financeiro */}
-        <header className="sticky top-0 z-10 shrink-0 border-b border-[#E8DFD3] bg-white px-6 py-4">
+        {/* Header fixo reorganizado: Linha 1 = Titular · Linha 2 = Metadados · Linha 3 = Resumo Financeiro */}
+        <header className="sticky top-0 z-20 shrink-0 border-b border-[#E8DFD3] bg-white px-6 py-4">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E5A50]">
-                <span className="font-mono font-semibold text-[#2D1B14]">
+              {/* Linha 1: Nome Completo do Titular */}
+              <h2 className="font-display text-lg font-extrabold leading-snug text-[#2D1B14] sm:text-xl">
+                {row.titular}
+              </h2>
+              {/* Linha 2: Metadados limpos */}
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E5A50]">
+                <span className="font-mono font-bold text-[#2D1B14]">
                   Selo {row.selo}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono">{row.cpfMascarado}</span>
+                <span className="font-mono">Laudo {row.laudo}</span>
                 <span aria-hidden="true">·</span>
-                <span>Laudo {row.laudo}</span>
+                <span className="font-mono">CPF {row.cpfMascarado}</span>
                 <span aria-hidden="true">·</span>
                 <span className={`font-semibold ${statusTone}`}>
                   {row.statusLabel}
                 </span>
               </div>
-              <h2 className="mt-1 truncate font-display text-lg font-bold text-[#2D1B14]">
-                {row.titular}
-              </h2>
             </div>
 
             <button
@@ -123,7 +135,7 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
             </button>
           </div>
 
-          {/* Resumo financeiro fixo no cabeçalho */}
+          {/* Linha 3: Resumo financeiro fixo no cabeçalho */}
           <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#EFE7DC] pt-3 sm:grid-cols-4 sm:gap-4">
             <div>
               <p className="text-[11px] font-medium text-[#7D6859]">Valor Excel</p>
@@ -161,6 +173,22 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
               </p>
             </div>
           </div>
+
+          {row.planilhaDesatualizada && (
+            <div className="mt-3 rounded-lg border border-[#EAB6AE] bg-[#FDF1EF] px-3 py-2 text-xs text-[#7F1D1D]">
+              <p className="font-bold">
+                {PLANILHA_DESATUALIZADA_TAG}
+                {row.diferencaPercentual !== null && (
+                  <span className="ml-1.5 font-mono font-semibold text-[#991B1B]">
+                    · {row.diferencaPercentual.toFixed(1).replace('.', ',')}% de diferença
+                  </span>
+                )}
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug text-[#8C2D23]">
+                {PLANILHA_DESATUALIZADA_MSG}
+              </p>
+            </div>
+          )}
         </header>
 
         {/* Body com rolagem vertical interna */}
@@ -388,24 +416,277 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
             </div>
           </section>
 
-          {/* (c) Espaço reservado Fase 2 */}
-          <section className="space-y-3 border-t border-[#E8DFD3] pt-5">
+          {/* (c) Etapa 2 Ativa: Croqui, Áreas, WC, Fiação e Pós-Obra */}
+          <section className="space-y-4 border-t border-[#E8DFD3] pt-5">
             <h3 className="flex items-center gap-2 font-display text-sm font-bold text-[#2D1B14]">
-              <Clock className="h-4 w-4 text-[#857065]" />
-              <span>c. Fase 2 — Croqui e Valores Pagos Pós-Obra</span>
+              <Ruler className="h-4 w-4 text-[#D94826]" />
+              <span>c. Etapa 2 — Croqui, Áreas, WC, Instalações Elétricas e Pago Pós-Obra</span>
             </h3>
 
-            <div className="grid gap-4 rounded-xl border border-[#E8DFD3] bg-white p-4 sm:grid-cols-2">
-              <div>
-                <p className="text-xs font-semibold text-[#5E4B42]">
-                  Leitura de croqui (reservado)
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-[#857065]">
-                  {row.unit?.croquiOcr?.areaTotalM2
-                    ? `Área explícita detectada no OCR: ${row.unit.croquiOcr.areaTotalM2.toFixed(2)} m² (sem escala).`
-                    : 'Aguardando integração da conferência de cômodos, áreas, WC e fiação da Fase 2.'}
-                </p>
+            {/* 1. Conferência de Cômodos e Áreas (Piso e Parede) */}
+            <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DC] bg-[#FBF6EE] px-4 py-2.5">
+                <span className="text-xs font-semibold text-[#2D1B14]">
+                  Conferência de Cômodos e Áreas (Piso e Parede)
+                </span>
+                <span className="text-[11px] text-[#7D6859]">
+                  {etapa2.origemAreas === 'CROQUI_OCR'
+                    ? 'Extraído do OCR do croqui'
+                    : etapa2.origemAreas === 'AMBIENTES_PDF'
+                      ? 'Extraído das páginas intermediárias do PDF'
+                      : etapa2.origemAreas === 'ESTIMATIVA_PADRAO'
+                        ? 'Sem cota explícita no texto do PDF (template base)'
+                        : 'Sem dados de croqui carregados'}
+                </span>
               </div>
+
+              {etapa2.dimensoesDetectadas.length > 0 && (
+                <div className="border-b border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2 text-[11px] text-[#5E4B42]">
+                  <strong className="text-[#2D1B14]">Cotas detectadas no texto:</strong>{' '}
+                  {etapa2.dimensoesDetectadas.join(' · ')}
+                </div>
+              )}
+
+              <div className="table-scroll">
+                <table className="w-full min-w-[600px] text-xs tabular-nums">
+                  <thead className="border-b border-[#EFE7DC] text-left font-semibold text-[#5E4B42]">
+                    <tr>
+                      <th className="px-4 py-2">Serviço / Frente</th>
+                      <th className="px-3 py-2 text-right whitespace-nowrap">Área/Cota no Croqui</th>
+                      <th className="px-3 py-2 text-right whitespace-nowrap">Orçado no Laudo</th>
+                      <th className="px-3 py-2 text-right whitespace-nowrap">Diferença</th>
+                      <th className="px-4 py-2">Observação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFE7DC]">
+                    {etapa2.areasComparativo.map((a) => (
+                      <tr key={a.id} className={a.status === 'DIVERGENTE' ? 'bg-[#FDF4F3]' : 'hover:bg-[#FCF9F4]'}>
+                        <td className="px-4 py-2 font-semibold text-[#2D1B14] whitespace-nowrap">
+                          {a.label}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-[#5E4B42] whitespace-nowrap">
+                          {a.croquiQtd !== null
+                            ? `${a.croquiQtd.toFixed(2).replace('.', ',')} ${a.unidade}`
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-[#2D1B14] whitespace-nowrap">
+                          {a.orcadoQtd > 0
+                            ? `${a.orcadoQtd.toFixed(2).replace('.', ',')} ${a.unidade}`
+                            : '—'}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono font-semibold whitespace-nowrap ${
+                            a.status === 'DIVERGENTE'
+                              ? 'text-[#991B1B]'
+                              : a.status === 'OK'
+                                ? 'text-[#1F5A37]'
+                                : 'text-[#857065]'
+                          }`}
+                        >
+                          {a.diferenca !== null
+                            ? `${a.diferenca > 0 ? '+' : ''}${a.diferenca.toFixed(2).replace('.', ',')} ${a.unidade}`
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-2 text-[#5E4B42]">{a.detalhe}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {etapa2.comodos.length > 0 && etapa2.temCroquiExplicito && (
+                <div className="border-t border-[#EFE7DC] bg-[#FCF9F4] px-4 py-2.5 text-[11px] text-[#5E4B42]">
+                  <strong className="text-[#2D1B14]">Cômodos identificados ({etapa2.comodos.length}):</strong>{' '}
+                  {etapa2.comodos
+                    .map((c) => `${c.nome}${c.areaM2 > 0 ? ` (${c.areaM2.toFixed(2).replace('.', ',')} m²)` : ''}`)
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Auditoria Específica do WC (Banheiro) */}
+            <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DC] bg-[#FBF6EE] px-4 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2D1B14]">
+                  <Droplets className="h-3.5 w-3.5 text-[#D94826]" />
+                  <span>Auditoria Específica do WC (Banheiro)</span>
+                </span>
+                <span
+                  className={`font-mono text-xs font-bold ${
+                    etapa2.wc.riscoEstouro
+                      ? 'text-[#991B1B]'
+                      : etapa2.wc.economiaPotencial
+                        ? 'text-[#8A500B]'
+                        : 'text-[#1F5A37]'
+                  }`}
+                >
+                  WC Contemplado: {etapa2.wc.vereditoLabel}
+                </span>
+              </div>
+
+              <div className="space-y-3 p-4">
+                <p
+                  className={`text-xs leading-relaxed ${
+                    etapa2.wc.riscoEstouro
+                      ? 'font-semibold text-[#991B1B]'
+                      : etapa2.wc.economiaPotencial
+                        ? 'font-semibold text-[#8A500B]'
+                        : 'text-[#4A3B33]'
+                  }`}
+                >
+                  {etapa2.wc.justificativa}
+                </p>
+
+                {etapa2.wc.trechoLiteral && (
+                  <p className="rounded-lg border border-[#EFE7DC] bg-[#FCF9F4] px-3 py-2 text-[11px] text-[#5E4B42]">
+                    <strong className="text-[#2D1B14]">Trecho encontrado:</strong> “{etapa2.wc.trechoLiteral}”
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 tabular-nums">
+                  {etapa2.wc.componentes.map((comp) => (
+                    <div
+                      key={comp.id}
+                      className={`rounded-lg border px-3 py-2 ${
+                        comp.presente
+                          ? 'border-[#C8E3D2] bg-[#F3FAF6]'
+                          : 'border-[#EFE7DC] bg-[#FCF9F4]'
+                      }`}
+                    >
+                      <p className="text-[11px] font-semibold text-[#2D1B14]">{comp.label}</p>
+                      <p
+                        className={`mt-0.5 text-[11px] font-semibold ${
+                          comp.presente ? 'text-[#1F5A37]' : 'text-[#857065]'
+                        }`}
+                      >
+                        {comp.presente ? `Presente (${comp.itensCount})` : 'Ausente'}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[#5E4B42]">
+                        {comp.valorTotal > 0 ? formatCurrencyBRL(comp.valorTotal) : '—'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Auditoria de Instalações Elétricas (Fiação e Pontos) */}
+            <div className="overflow-hidden rounded-xl border border-[#E8DFD3] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DC] bg-[#FBF6EE] px-4 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2D1B14]">
+                  <Zap className="h-3.5 w-3.5 text-[#D94826]" />
+                  <span>Auditoria de Instalações Elétricas (Fiação e Pontos)</span>
+                </span>
+                <span
+                  className={`font-mono text-xs font-bold ${
+                    etapa2.eletrica.veredito === 'COMPATIVEL' ||
+                    etapa2.eletrica.veredito === 'RECUSADO_PELO_MORADOR'
+                      ? 'text-[#1F5A37]'
+                      : etapa2.eletrica.veredito === 'ECONOMIA_POTENCIAL'
+                        ? 'text-[#8A500B]'
+                        : 'text-[#991B1B]'
+                  }`}
+                >
+                  {etapa2.eletrica.vereditoLabel}
+                </span>
+              </div>
+
+              <div className="space-y-3 p-4">
+                <p className="text-xs leading-relaxed text-[#4A3B33]">
+                  {etapa2.eletrica.resumo}
+                </p>
+
+                {etapa2.eletrica.trechoLiteral && (
+                  <p className="rounded-lg border border-[#EFE7DC] bg-[#FCF9F4] px-3 py-2 text-[11px] text-[#5E4B42]">
+                    <strong className="text-[#2D1B14]">Trecho encontrado:</strong> “{etapa2.eletrica.trechoLiteral}”
+                  </p>
+                )}
+
+                <div className="table-scroll">
+                  <table className="w-full min-w-[540px] text-xs tabular-nums">
+                    <thead className="border-b border-[#EFE7DC] text-left font-semibold text-[#5E4B42]">
+                      <tr>
+                        <th className="py-1.5 pr-3">Item Elétrico</th>
+                        <th className="px-2 py-1.5 whitespace-nowrap">Cód. Ref.</th>
+                        <th className="px-2 py-1.5 text-right whitespace-nowrap">PDF</th>
+                        <th className="px-2 py-1.5 text-right whitespace-nowrap">Excel</th>
+                        <th className="px-2 py-1.5 text-right whitespace-nowrap">Valor</th>
+                        <th className="py-1.5 pl-3 text-right whitespace-nowrap">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFE7DC]">
+                      {etapa2.eletrica.itens.map((el) => (
+                        <tr key={el.id}>
+                          <td className="py-1.5 pr-3 font-medium text-[#2D1B14]">{el.label}</td>
+                          <td className="px-2 py-1.5 font-mono text-[#7D6859]">{el.codigoRef}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-[#2D1B14]">
+                            {el.qtdPdf > 0 ? `${el.qtdPdf.toFixed(el.unidade === 'm' ? 2 : 0).replace('.', ',')} ${el.unidade}` : '—'}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono text-[#2D1B14]">
+                            {el.qtdExcel > 0 ? `${el.qtdExcel.toFixed(el.unidade === 'm' ? 2 : 0).replace('.', ',')} ${el.unidade}` : '—'}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono text-[#5E4B42]">
+                            {el.valorTotal > 0 ? formatCurrencyBRL(el.valorTotal) : '—'}
+                          </td>
+                          <td
+                            className={`py-1.5 pl-3 text-right font-semibold whitespace-nowrap ${
+                              el.presente ? 'text-[#1F5A37]' : 'text-[#857065]'
+                            }`}
+                          >
+                            {el.presente ? 'OK' : 'Ausente'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Planejado (Excel) × Auditado (PDF + Croqui) × Pago Pós-Obra */}
+            <div className="space-y-3 rounded-xl border border-[#E8DFD3] bg-white p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#2D1B14]">
+                <Wallet className="h-3.5 w-3.5 text-[#D94826]" />
+                <span>Planejado (Excel) × Auditado (PDF + Croqui) × Pago Real Pós-Obra</span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3 tabular-nums">
+                <div className="rounded-lg border border-[#EFE7DC] bg-[#FCF9F4] px-3 py-2.5">
+                  <p className="text-[11px] font-medium text-[#7D6859]">Planejado (Excel)</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-[#2D1B14]">
+                    {row.valorExcel !== null ? formatCurrencyBRL(row.valorExcel) : '—'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#EFE7DC] bg-[#FCF9F4] px-3 py-2.5">
+                  <p className="text-[11px] font-medium text-[#7D6859]">Auditado (PDF + Croqui)</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-[#2D1B14]">
+                    {row.valorPdf !== null ? formatCurrencyBRL(row.valorPdf) : '—'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#EFE7DC] bg-[#FCF9F4] px-3 py-2.5">
+                  <p className="text-[11px] font-medium text-[#7D6859]">Pago Real Pós-Obra</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-[#1F5A37]">
+                    {typeof row.valorPagoFase2 === 'number' && row.valorPagoFase2 > 0
+                      ? formatCurrencyBRL(row.valorPagoFase2)
+                      : 'Não lançado'}
+                  </p>
+                  {typeof row.valorPagoFase2 === 'number' &&
+                    row.valorPagoFase2 > 0 &&
+                    row.valorExcel !== null && (
+                      <p
+                        className={`mt-0.5 font-mono text-[11px] font-semibold ${
+                          row.valorPagoFase2 - row.valorExcel > PRE_EXEC_TOLERANCIA
+                            ? 'text-[#991B1B]'
+                            : 'text-[#1F5A37]'
+                        }`}
+                      >
+                        {row.valorPagoFase2 - row.valorExcel > 0 ? '+' : ''}
+                        {formatCurrencyBRL(row.valorPagoFase2 - row.valorExcel)} vs Excel
+                      </p>
+                    )}
+                </div>
+              </div>
+
               <div>
                 <label
                   htmlFor="fase2-valor-pago"
@@ -422,7 +703,7 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
                     onChange={(e) => setPagoInput(e.target.value)}
                     placeholder="Ex.: 15850,00"
                     disabled={!row.unit || !onSaveValorPago}
-                    className="h-9 w-full rounded-lg border border-[#D8CBB9] bg-[#FCF9F4] px-3 font-mono text-xs text-[#2D1B14] focus:border-[#D94826] focus:bg-white focus:outline-none disabled:opacity-50"
+                    className="h-9 w-full max-w-xs rounded-lg border border-[#D8CBB9] bg-[#FCF9F4] px-3 font-mono text-xs text-[#2D1B14] focus:border-[#D94826] focus:bg-white focus:outline-none disabled:opacity-50"
                   />
                   {row.unit && onSaveValorPago && (
                     <button
