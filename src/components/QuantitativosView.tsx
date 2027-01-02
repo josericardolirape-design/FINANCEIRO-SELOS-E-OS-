@@ -56,10 +56,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
   onUpdateUnits,
   onToast,
 }) => {
-  const [tab, setTab] = useState<QuantitativosTab>(initialTab);
-  React.useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
+  // abas unificadas: visão única com blocos colapsáveis (detalhes sob demanda)
+  void initialTab;
 
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -232,46 +230,29 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-2">
         <div>
-          <p className="text-xs font-medium text-[#857065]">
-            8 serviços básicos · catálogo por selo (VIGENTE/SUPRIMIDO) · decisão WC literal
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">
-            Quantitativos &amp; WC
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E8DFD3] bg-white p-1 self-start lg:self-auto">
-          {(
-            [
-              ['resumo8', '8 Serviços & WC', Layers],
-              ['servicos', 'Matriz por Selo', Layers],
-              ['fios', 'Fios Elétricos', Ruler],
-              ['wc', 'Vistoria WC', Bath],
-            ] as Array<[QuantitativosTab, string, React.FC<{ className?: string }>]>
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                tab === id
-                  ? 'bg-[#2D1B14] text-white'
-                  : 'text-[#5E4B42] hover:bg-[#F7F1E8] hover:text-[#2D1B14]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{label}</span>
-            </button>
-          ))}
+          <p className="text-xs font-medium text-[#857065]">Visão simples: quanto está dando errado financeiramente + detalhes técnicos sob demanda.</p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#2D1B14]">Auditoria Financeira (Quantitativos)</h1>
         </div>
       </div>
 
-      {tab === 'resumo8' && <QuantitativosWcView db={db} />}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Dif. PDF−Excel (R$)</div><div className="mt-1 font-mono text-base font-bold text-[#B85C3C]">{formatCurrencyBRL(rows.reduce((a,r)=>a+Number(r.diferencaPdfExcel||0),0))}</div><div className="text-[10px] text-[#857065]">soma das diferenças</div></div>
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Só PDF / Só Excel</div><div className="mt-1 font-mono text-base font-bold text-[#7A5B1A]">{rows.filter(r=>r.status==='so_pdf').length} / {rows.filter(r=>r.status==='so_excel').length}</div><div className="text-[10px] text-[#857065]">ausentes (pendência)</div></div>
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Divergentes</div><div className="mt-1 font-mono text-base font-bold text-[#B85C3C]">{rows.filter(r=>r.status==='divergencia').length}</div><div className="text-[10px] text-[#857065]">PDF × Excel não batem</div></div>
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Acima do teto</div><div className="mt-1 font-mono text-base font-bold text-[#B91C1C]">{rows.filter(r=>r.acimaDoTeto).length}</div><div className="text-[10px] text-[#857065]">risco financeiro</div></div>
+        <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Conformes</div><div className="mt-1 font-mono text-base font-bold text-[#2B7A4B]">{rows.filter(r=>r.status==='bateu').length}</div><div className="text-[10px] text-[#857065]">de {rows.length} CPFs</div></div>
+      </div>
 
-      {tab === 'servicos' && (
-        <div className="space-y-4">
+      <details open className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">8 Serviços &amp; WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para recolher/abrir</span></summary>
+        <div className="border-t border-[#E8DFD3] p-3"><QuantitativosWcView db={db} /></div>
+      </details>
+
+      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Matriz por Selo (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
+        <div className="border-t border-[#E8DFD3] p-3 space-y-4">
           {/* Barra compacta de busca, filtro opcional e exportação */}
           <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
@@ -648,9 +629,12 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
             </div>
           )}
         </div>
-      )}
+        </div>
+      </details>
 
-      {tab === 'fios' && (
+      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Fios Elétricos (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
+        <div className="border-t border-[#E8DFD3] p-3">
         <WireCalculatorView
           units={db.morarBemUnits}
           activeUnitId={activeWireUnitId}
@@ -661,9 +645,12 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           onUpdateUnits={onUpdateUnits}
           onToast={onToast}
         />
-      )}
+        </div>
+      </details>
 
-      {tab === 'wc' && (
+      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Vistoria WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
+        <div className="border-t border-[#E8DFD3] p-3">
         <WcSurveyView
           surveys={db.wcSurveys}
           morarBemUnits={db.morarBemUnits}
@@ -671,7 +658,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           onUpdateUnits={onUpdateUnits}
           onToast={onToast}
         />
-      )}
+        </div>
+      </details>
 
       {/* Pop-up grande ampliado da Matriz por Selo com X e indicação clara de fechamento */}
       {isMatrixExpanded && (
