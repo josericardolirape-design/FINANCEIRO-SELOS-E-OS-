@@ -294,6 +294,16 @@ export function normalizarPoligonal(raw: string): string {
   return formatted.length >= 2 ? formatted : '—';
 }
 
+export function normalizarMunicipio(raw: string): string {
+  if (!raw) return '—';
+  let s = String(raw).replace(/\u2013|\u2014/g, '-').trim();
+  if (!s || s === '-' || s === '—') return '—';
+  s = s.replace(/^MUNIC[IÍ]PIO\s*[:\-]\s*/i, '').trim();
+  s = s.toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!s || s === '-' || s === '—') return '—';
+  return s;
+}
+
 const TERMOS_INVALIDOS_SERVICO = [
   'QUANTIDADE DE SERVIÇOS',
   'QUANTIDADE DE SERVICOS',

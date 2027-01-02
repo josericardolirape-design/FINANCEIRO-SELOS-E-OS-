@@ -205,6 +205,9 @@ export const AdequacaoDrawer: React.FC<AdequacaoDrawerProps> = ({
               {formatarSeloUhCodigo(row.selo, row.uh)} · {row.proprietario}
             </h2>
             <p className="mt-1 text-xs text-[#857065]">
+              Município: <strong className="text-[#2D1B14]">{row.municipio || '—'}</strong> · Poligonal: <strong className="text-[#2D1B14]">{row.poligonal || '—'}</strong>
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#857065]">
               PDF principal · Excel opcional para conferência
             </p>
           </div>

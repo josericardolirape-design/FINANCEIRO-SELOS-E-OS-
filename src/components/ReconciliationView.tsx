@@ -149,6 +149,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   }, [db.tetoPrograma]);
 
   const [filter, setFilter] = useState<FilterMode>('todos');
+  const [selectedMunicipio, setSelectedMunicipio] = useState<string>('todos');
   const [selectedPoligonal, setSelectedPoligonal] = useState<string>('todas');
   const [groupByPoligonal, setGroupByPoligonal] = useState<boolean>(false);
   const [search, setSearch] = useState('');
@@ -159,7 +160,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
 
   React.useEffect(() => {
     setVisibleCount(60);
-  }, [search, filter, selectedPoligonal, groupByPoligonal]);
+  }, [search, filter, selectedMunicipio, selectedPoligonal, groupByPoligonal]);
 
   const { rows, summary } = useMemo(
     () => gerarCruzamentoCompleto(db, db.tetoPrograma),
@@ -174,18 +175,75 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
     return map;
   }, [db.poligonais]);
 
-  const poligonaisDisponiveis = useMemo(() => {
-    const set = new Set<string>();
+  const municipiosDisponiveis = useMemo(() => {
+    const map = new Map<string, number>();
     for (const r of rows) {
-      if (r.poligonal && r.poligonal !== '—') set.add(r.poligonal);
+      const m = (r.municipio || '—').toString().trim().toUpperCase() || '—';
+      map.set(m, (map.get(m) || 0) + 1);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return Array.from(map.entries())
+      .map(([nome, count]) => ({ nome, count }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [rows]);
+
+  const poligonaisDisponiveis = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of rows) {
+      const m = (r.municipio || '—').toString().trim().toUpperCase() || '—';
+      if (selectedMunicipio !== 'todos' && m !== selectedMunicipio) continue;
+      const p = (r.poligonal && r.poligonal !== '—') ? r.poligonal : '';
+      if (p) map.set(p, (map.get(p) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([nome, count]) => ({ nome, count }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [rows, selectedMunicipio]);
+
+  // se município mudar e a poligonal selecionada não existir mais, reset
+  React.useEffect(() => {
+    if (selectedPoligonal === 'todas' || selectedPoligonal === '__sem__') return;
+    if (!poligonaisDisponiveis.some((p) => p.nome === selectedPoligonal)) setSelectedPoligonal('todas');
+  }, [poligonaisDisponiveis, selectedPoligonal]);
+
+  const geoFilteredRows = useMemo(() => {
+    return rows.filter((r) => {
+      const mun = (r.municipio || '—').toString().trim().toUpperCase() || '—';
+      if (selectedMunicipio !== 'todos' && mun !== selectedMunicipio) return false;
+      if (
+        selectedPoligonal !== 'todas' &&
+        (selectedPoligonal === '__sem__'
+          ? r.poligonal && r.poligonal !== '—'
+          : r.poligonal !== selectedPoligonal)
+      ) return false;
+      return true;
+    });
+  }, [rows, selectedMunicipio, selectedPoligonal]);
+
+  const geoSummary = useMemo(() => {
+    const s = {
+      total: geoFilteredRows.length,
+      totalR$: 0,
+      dentroCount: 0, dentroR$: 0,
+      foraCount: 0, foraR$: 0,
+      semParCount: 0, semParR$: 0,
+    };
+    for (const r of geoFilteredRows) {
+      const v = Number(r.valorEstimadoPosAnalise || r.valorPdfOriginal || r.valorExcelOrcado || 0);
+      s.totalR$ += v;
+      const semPar = r.status === 'so_pdf' || r.status === 'so_excel';
+      if (semPar) { s.semParCount++; s.semParR$ += v; continue; }
+      if (r.acimaDoTeto || r.riscoEstouro === 'alto' || r.riscoEstouro === 'estourado') { s.foraCount++; s.foraR$ += v; }
+      else { s.dentroCount++; s.dentroR$ += v; }
+    }
+    return s;
+  }, [geoFilteredRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
     return rows.filter((r) => {
+      const mun = (r.municipio || '—').toString().trim().toUpperCase() || '—';
+      if (selectedMunicipio !== 'todos' && mun !== selectedMunicipio) return false;
       if (
         selectedPoligonal !== 'todas' &&
         (selectedPoligonal === '__sem__'
@@ -239,7 +297,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         .toLowerCase()
         .includes(q);
     });
-  }, [rows, filter, selectedPoligonal, search]);
+  }, [rows, filter, selectedMunicipio, selectedPoligonal, search]);
 
   const activeAdequacaoRow = useMemo(
     () => (adequacaoRowId ? rows.find((r) => r.id === adequacaoRowId) ?? null : null),
@@ -582,70 +640,42 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
       </section>
 
-      {/* 4 KPIs Limpos */}
+      {/* 4 KPIs (recalculam pelo filtro Município/Poligonal) */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Total Pago</p>
-            <Wallet className="h-4 w-4 text-[#2B7A4B]" />
+            <p className="text-xs font-medium text-[#857065]">Total Analisado</p>
+            <Wallet className="h-4 w-4 text-[#2D1B14]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">
-            {formatCurrencyBRL(summary.somaValorPago)}
-          </p>
-          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            Saldo: {formatCurrencyBRL(summary.somaSaldoAPagar)} · {summary.pagosCount} pago(s)
-          </p>
+          <p className="mt-2 font-mono text-xl font-bold text-[#2D1B14] tabular-nums">{formatCurrencyBRL(geoSummary.totalR$)}</p>
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.total} selo(s)</p>
+        </div>
+
+        <div className="rounded-2xl border border-[#BCE2C8] bg-[#F7FCF9] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#1F5A37]">Dentro do Orçamento</p>
+            <CheckCircle2 className="h-4 w-4 text-[#2B7A4B]" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-bold text-[#2B7A4B] tabular-nums">{formatCurrencyBRL(geoSummary.dentroR$)}</p>
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.dentroCount} selo(s)</p>
+        </div>
+
+        <div className="rounded-2xl border border-[#F3C6C2] bg-[#FFF8F7] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#B91C1C]">Fora / Risco de Estouro</p>
+            <AlertTriangle className="h-4 w-4 text-[#B91C1C]" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-bold text-[#B91C1C] tabular-nums">{formatCurrencyBRL(geoSummary.foraR$)}</p>
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.foraCount} selo(s)</p>
         </div>
 
         <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Divergências</p>
+            <p className="text-xs font-medium text-[#857065]">Sem Par</p>
             <FileWarning className="h-4 w-4 text-[#C97A16]" />
           </div>
-          <p className="mt-2 font-mono text-lg font-bold text-[#2D1B14] tabular-nums whitespace-nowrap">
-            {summary.divergenciaCount} div. · {summary.comErroCalculoCount} erro(s)
-          </p>
-          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            PDF {formatCurrencyBRL(summary.somaPdfOriginal)}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Elétrica & WC</p>
-            <Zap className="h-4 w-4 text-[#C97A16]" />
-          </div>
-          <p className="mt-2 font-mono text-lg font-bold text-[#C97A16] tabular-nums whitespace-nowrap">
-            {summary.comErroEletricaCount} elétr. · {summary.omissaoCeramicaWcCount} WC
-          </p>
-          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">
-            WC +{formatCurrencyBRL(summary.somaAcrescimoWc)} · Fios +
-            {formatCurrencyBRL(summary.somaAjusteFios)}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#857065]">Projeção Pós-Análise</p>
-            <TrendingUp className="h-4 w-4 text-[#D94826]" />
-          </div>
-          <p
-            className={`mt-2 font-mono text-xl font-bold tabular-nums ${
-              summary.saldoGlobalTeto < 0 ? 'text-[#B91C1C]' : 'text-[#2D1B14]'
-            }`}
-          >
-            {formatCurrencyBRL(summary.somaEstimadoPosAnalise)}
-          </p>
-          <p className="mt-1 text-[11px] text-[#5E4B42]">
-            {summary.acimaTetoCount > 0 ? (
-              <span className="font-bold text-[#B91C1C]">
-                {summary.acimaTetoCount} estourado(s)
-              </span>
-            ) : (
-              'Dentro do teto'
-            )}{' '}
-            · {summary.altoRiscoCount} alto risco
-          </p>
+          <p className="mt-2 font-mono text-xl font-bold text-[#C97A16] tabular-nums">{formatCurrencyBRL(geoSummary.semParR$)}</p>
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.semParCount} selo(s) (só PDF / só Excel)</p>
         </div>
       </div>
 
@@ -665,18 +695,26 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             </div>
 
             <select
+              value={selectedMunicipio}
+              onChange={(e) => { setSelectedMunicipio(e.target.value); setSelectedPoligonal('todas'); }}
+              aria-label="Filtrar por município"
+              className="min-h-[38px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
+            >
+              <option value="todos">Município: Todos ({rows.length})</option>
+              {municipiosDisponiveis.map((m) => (
+                <option key={m.nome} value={m.nome}>{m.nome} ({m.count})</option>
+              ))}
+            </select>
+
+            <select
               value={selectedPoligonal}
               onChange={(e) => setSelectedPoligonal(e.target.value)}
               aria-label="Filtrar por poligonal"
               className="min-h-[38px] rounded-xl border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs font-semibold text-[#2D1B14] focus:border-[#D94826] focus:outline-none"
             >
-              <option value="todas">
-                Todas as poligonais ({poligonaisDisponiveis.length})
-              </option>
+              <option value="todas">Poligonal: Todas ({poligonaisDisponiveis.reduce((a,p)=>a+p.count,0)})</option>
               {poligonaisDisponiveis.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
+                <option key={p.nome} value={p.nome}>{p.nome} ({p.count})</option>
               ))}
               <option value="__sem__">Sem poligonal</option>
             </select>

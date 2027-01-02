@@ -23,7 +23,7 @@ import {
   OS_SERVICE_META,
   type OsServiceAuditSummary,
 } from './osAuditEngine';
-import { normalizarPoligonal } from './morarBemEngine';
+import { normalizarPoligonal, normalizarMunicipio } from './morarBemEngine';
 import { analisarExecucaoLaudo } from './laudoAnalysis';
 
 export type ReconciliationStatus =
@@ -771,7 +771,7 @@ export function gerarCruzamentoCompleto(
       proprietario: proprietarioLimpo,
       cpf: unit.cabecalho.cpf || '—',
       cpfLimpo: unit.cabecalho.cpfLimpo || '',
-      municipio: unit.cabecalho.cidade || excelRec?.municipio || '—',
+      municipio: normalizarMunicipio(unit.cabecalho.cidade || excelRec?.municipio || ''),
       nucleo: poligonal,
       poligonal,
       status,
@@ -875,7 +875,7 @@ export function gerarCruzamentoCompleto(
         ? `${cpfExcel.slice(0, 3)}.${cpfExcel.slice(3, 6)}.${cpfExcel.slice(6, 9)}-${cpfExcel.slice(9)}`
         : '—',
       cpfLimpo: cpfExcel,
-      municipio: r.municipio || '—',
+      municipio: normalizarMunicipio(r.municipio || ''),
       nucleo: poligonal,
       poligonal,
       status: 'so_excel',
