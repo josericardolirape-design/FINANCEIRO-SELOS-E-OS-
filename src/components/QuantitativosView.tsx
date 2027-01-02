@@ -58,6 +58,8 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
 }) => {
   // abas unificadas: visão única com blocos colapsáveis (detalhes sob demanda)
   void initialTab;
+  const [openSec, setOpenSec] = useState<{servicos:boolean; matriz:boolean; fios:boolean; wc:boolean}>({ servicos: false, matriz: false, fios: false, wc: false });
+  const toggleSec = (k: 'servicos'|'matriz'|'fios'|'wc') => setOpenSec((p)=>({ ...p, [k]: !p[k] }));
 
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -245,14 +247,14 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
         <div className="rounded-xl border border-[#E8DFD3] bg-white p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Conformes</div><div className="mt-1 font-mono text-base font-bold text-[#2B7A4B]">{rows.filter(r=>r.status==='bateu').length}</div><div className="text-[10px] text-[#857065]">de {rows.length} CPFs</div></div>
       </div>
 
-      <details open className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">8 Serviços &amp; WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para recolher/abrir</span></summary>
-        <div className="border-t border-[#E8DFD3] p-3"><QuantitativosWcView db={db} /></div>
-      </details>
+      <div className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <button type="button" onClick={()=>toggleSec('servicos')} className="w-full cursor-pointer px-4 py-3 text-left text-sm font-bold text-[#2D1B14]">8 Serviços &amp; WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— {openSec.servicos ? 'clique para recolher' : 'clique para abrir'}</span></button>
+        {openSec.servicos && <div className="border-t border-[#E8DFD3] p-3"><QuantitativosWcView db={db} /></div>}
+      </div>
 
-      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Matriz por Selo (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
-        <div className="border-t border-[#E8DFD3] p-3 space-y-4">
+      <div className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <button type="button" onClick={()=>toggleSec('matriz')} className="w-full cursor-pointer px-4 py-3 text-left text-sm font-bold text-[#2D1B14]">Matriz por Selo (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— {openSec.matriz ? 'clique para recolher' : 'clique para abrir'}</span></button>
+        {openSec.matriz && <div className="border-t border-[#E8DFD3] p-3 space-y-4">
           {/* Barra compacta de busca, filtro opcional e exportação */}
           <div className="flex flex-col gap-3 rounded-2xl border border-[#E8DFD3] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
@@ -629,12 +631,13 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
             </div>
           )}
         </div>
-        </div>
-      </details>
+        </div>}
 
-      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Fios Elétricos (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
-        <div className="border-t border-[#E8DFD3] p-3">
+      </div>
+
+      <div className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <button type="button" onClick={()=>toggleSec('fios')} className="w-full cursor-pointer px-4 py-3 text-left text-sm font-bold text-[#2D1B14]">Fios Elétricos (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— {openSec.fios ? 'clique para recolher' : 'clique para abrir'}</span></button>
+        {openSec.fios && <div className="border-t border-[#E8DFD3] p-3">
         <WireCalculatorView
           units={db.morarBemUnits}
           activeUnitId={activeWireUnitId}
@@ -645,12 +648,13 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           onUpdateUnits={onUpdateUnits}
           onToast={onToast}
         />
-        </div>
-      </details>
+        </div>}
 
-      <details className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-bold text-[#2D1B14]">Vistoria WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— clique para abrir/recolher</span></summary>
-        <div className="border-t border-[#E8DFD3] p-3">
+      </div>
+
+      <div className="rounded-2xl border border-[#E8DFD3] bg-[#FCF9F4]">
+        <button type="button" onClick={()=>toggleSec('wc')} className="w-full cursor-pointer px-4 py-3 text-left text-sm font-bold text-[#2D1B14]">Vistoria WC (detalhe) <span className="ml-2 text-[11px] font-normal text-[#857065]">— {openSec.wc ? 'clique para recolher' : 'clique para abrir'}</span></button>
+        {openSec.wc && <div className="border-t border-[#E8DFD3] p-3">
         <WcSurveyView
           surveys={db.wcSurveys}
           morarBemUnits={db.morarBemUnits}
@@ -658,8 +662,9 @@ export const QuantitativosView: React.FC<QuantitativosViewProps> = ({
           onUpdateUnits={onUpdateUnits}
           onToast={onToast}
         />
-        </div>
-      </details>
+        </div>}
+
+      </div>
 
       {/* Pop-up grande ampliado da Matriz por Selo com X e indicação clara de fechamento */}
       {isMatrixExpanded && (
