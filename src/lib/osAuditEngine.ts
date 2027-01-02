@@ -7,7 +7,11 @@ import type {
   SinapiPriceEntry,
   WcExcelAnalysis,
 } from '../types';
-import { parseNomeArquivoLaudo } from './morarBemEngine';
+import {
+  formatarSeloUhCodigo,
+  limparNomeTitular,
+  parseNomeArquivoLaudo,
+} from './morarBemEngine';
 import { analisarServicosWc } from './wcCeramicEngine';
 import { normalizarChaveSelo } from './sinapiDictionary';
 import { uid } from './db';
@@ -628,7 +632,13 @@ function detectReal19Headers(row3: unknown[]): Real19ColMap | null {
   };
 
   const map: Real19ColMap = {
-    laudo: findExactOrContains([/^LAUDO$/]),
+    laudo: findExactOrContains([
+      /^LAUDO$/,
+      /^N[º°O.]?\s*(?:DO\s+)?LAUDO$/,
+      /^NUM(?:ERO)?\s*(?:DO\s+)?LAUDO$/,
+      /^LAUDO\s*N[º°O.]?$/,
+      /\bLAUDO\b/,
+    ]),
     dataVisita: findExactOrContains([/^DATA\s+DA?\s*VISITA$/, /DATA.*VISITA/]),
     titular: findExactOrContains([/^TITULAR$/, /PROPRIETARIO|BENEFICIARIO/]),
     cpf: findExactOrContains([/^CPF$/]),
@@ -737,7 +747,7 @@ export async function extrairOsExcelPorCpf(file: File): Promise<ParsedOsExcelRec
       if (!rec) {
         rec = {
           cpfLimpo,
-          titular: titular || parsedFn.proprietario || '',
+          titular: limparNomeTitular(titular || parsedFn.proprietario || ''),
           laudo: colMap.laudo >= 0 ? String(row[colMap.laudo] ?? '').trim() : '',
           dataVisita: colMap.dataVisita >= 0 ? String(row[colMap.dataVisita] ?? '').trim() : '',
           municipio: colMap.municipio >= 0 ? String(row[colMap.municipio] ?? '').trim() : '',
@@ -750,6 +760,14 @@ export async function extrairOsExcelPorCpf(file: File): Promise<ParsedOsExcelRec
           itens: [],
         };
         grouped.set(groupKey, rec);
+      } else {
+        if (!rec.laudo && colMap.laudo >= 0) {
+          const nextLaudo = String(row[colMap.laudo] ?? '').trim();
+          if (nextLaudo) rec.laudo = nextLaudo;
+        }
+        if (!rec.titular && titular) {
+          rec.titular = limparNomeTitular(titular);
+        }
       }
 
       rec.itens.push({
@@ -774,11 +792,11 @@ export async function extrairOsExcelPorCpf(file: File): Promise<ParsedOsExcelRec
       const wcRes = analisarServicosWc(rec.itens, 'excel');
       const seloFromRow =
         rec.quadra && rec.unidade
-          ? `${rec.quadra.replace(/^Q(?=[A-Z])/i, '').toUpperCase()}${String(
-              Number.parseInt(rec.unidade.replace(/\D/g, '') || '0', 10) || rec.unidade
-            ).padStart(2, '0')}`
+          ? formatarSeloUhCodigo(rec.quadra, rec.unidade)
           : '';
-      const seloUh = parsedFn.matchedPattern ? parsedFn.seloUh : seloFromRow;
+      const seloUh = parsedFn.matchedPattern
+        ? formatarSeloUhCodigo(parsedFn.seloUh)
+        : seloFromRow;
       const seloNorm = normalizarChaveSelo(seloUh || rec.quadra || '');
 
       const sinapiEntries: SinapiPriceEntry[] = rec.itens
@@ -876,6 +894,7 @@ export async function importarOsExcelIndividual(file: File): Promise<{
 
   const parsedFn = parseNomeArquivoLaudo(file.name);
   let headerCpf = parsedFn.cpfLimpo || '';
+  let headerLaudo = '';
   let totalReportado = 0;
   const itens: ServiceItem[] = [];
 
@@ -909,6 +928,7 @@ export async function importarOsExcelIndividual(file: File): Promise<{
       let colQtd = -1;
       let colUnit = -1;
       let colTot = -1;
+      let colLaudo = -1;
       let startRow = -1;
 
       const detectHeaderAt = (headerRow: string[]) => {
@@ -1058,10 +1078,25 @@ export async function importarOsExcelIndividual(file: File): Promise<{
 
       if (startRow < 0) continue;
 
+      const headerSourceRow = (rows[startRow - 1] || []).map((c) => norm(String(c || '')).toLowerCase());
+      colLaudo = headerSourceRow.findIndex(
+        (c) =>
+          c === 'laudo' ||
+          /^n[º°o.]?\s*(?:do\s+)?laudo$/.test(c) ||
+          /^num(?:ero)?\s*(?:do\s+)?laudo$/.test(c) ||
+          /^laudo\s*n[º°o.]?$/.test(c) ||
+          /\blaudo\b/.test(c)
+      );
+
       const sheetItens: ServiceItem[] = [];
       for (let r = startRow; r < rows.length; r++) {
         const row = rows[r] || [];
         if (row.every((c) => String(c || '').trim() === '')) continue;
+
+        if (!headerLaudo && colLaudo >= 0) {
+          const lVal = String(row[colLaudo] ?? '').trim();
+          if (lVal) headerLaudo = lVal;
+        }
 
         const cod = colCod >= 0 ? String(row[colCod] || '').trim() : '';
         const cat = colCat >= 0 ? String(row[colCat] || '').trim() : '';
@@ -1175,8 +1210,9 @@ export async function importarOsExcelIndividual(file: File): Promise<{
     snapshot: {
       arquivo: file.name,
       cpfLimpo: headerCpf,
-      seloUh: parsedFn.matchedPattern ? parsedFn.seloUh : '',
-      proprietario: parsedFn.matchedPattern ? parsedFn.proprietario : '',
+      seloUh: parsedFn.matchedPattern ? formatarSeloUhCodigo(parsedFn.seloUh) : '',
+      proprietario: parsedFn.matchedPattern ? limparNomeTitular(parsedFn.proprietario) : '',
+      laudo: headerLaudo || undefined,
       totalReportado: finalReportado,
       totalCalculado,
       erroSoma,

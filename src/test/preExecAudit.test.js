@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as XLSX from 'xlsx';
 import {
   buildPreExecAudit,
+  formatarSeloSemZeros,
   mascararCpfLgpd,
   normalizarCpf11,
   PRE_EXEC_TOLERANCIA,
@@ -154,12 +155,12 @@ describe('Auditoria Pré-Execução (Semáforo de Estouro)', () => {
 
     db.morarBemUnits = [uA01, uA02Base];
     const res = buildPreExecAudit(db, 16200);
-    const rowA01 = res.rows.find((r) => r.selo === 'A01');
-    const rowA02 = res.rows.find((r) => r.selo === 'A02');
-    expect(rowA01?.status).toBe('VERDE');
-    expect(rowA02?.status).toBe('VERDE');
-    expect(rowA01?.sinapiComparativo.find((s) => s.codigoSinapi === '91924')?.unitPricesExcel).toEqual([5]);
-    expect(rowA02?.sinapiComparativo.find((s) => s.codigoSinapi === '91924')?.unitPricesExcel).toEqual([7]);
+    const rowA1 = res.rows.find((r) => r.selo === 'A1');
+    const rowA2 = res.rows.find((r) => r.selo === 'A2');
+    expect(rowA1?.status).toBe('VERDE');
+    expect(rowA2?.status).toBe('VERDE');
+    expect(rowA1?.sinapiComparativo.find((s) => s.codigoSinapi === '91924')?.unitPricesExcel).toEqual([5]);
+    expect(rowA2?.sinapiComparativo.find((s) => s.codigoSinapi === '91924')?.unitPricesExcel).toEqual([7]);
     expect(res.summary.divergenciasUnitarioTotal).toBe(0);
   });
 
@@ -274,5 +275,147 @@ describe('Auditoria Pré-Execução (Semáforo de Estouro)', () => {
     expect(merged2.length).toBe(1);
     expect(merged2[0].nomeArquivoPdf).toBe('LAUDO_CAPA_SEM_ITENS.pdf');
     expect(merged2[0].osExcelSnapshot?.arquivo).toBe('lote_planilha_01.xlsx');
+  });
+
+  test('normaliza Selo sem zeros à esquerda, exibe Laudo real sem fallback UH, limpa extensões do Titular e calcula veredito do lote', () => {
+    expect(formatarSeloSemZeros('A01')).toBe('A1');
+    expect(formatarSeloSemZeros('A02')).toBe('A2');
+    expect(formatarSeloSemZeros('G01')).toBe('G1');
+    expect(formatarSeloSemZeros('A22')).toBe('A22');
+    expect(formatarSeloSemZeros('A202')).toBe('A202');
+    expect(formatarSeloSemZeros('A00')).toBe('A0');
+
+    const db = createEmptyDatabase();
+    const uComLaudo = makeBaseUnit({
+      id: 'u-laudo',
+      nomeArquivoPdf: 'QG_U01_LE_11111111111_Estelita_Maria.pdf',
+      cabecalho: {
+        ...makeBaseUnit().cabecalho,
+        selo: 'G',
+        quadra: 'G',
+        unidadeHabitacional: '1',
+        cpfLimpo: '11111111111',
+        proprietario: 'ESTELITA MARIA DA SILVA.xlsx',
+      },
+      osExcelSnapshot: {
+        ...makeBaseUnit().osExcelSnapshot,
+        arquivo: 'ESTELITA MARIA DA SILVA.xlsx',
+        seloUh: 'G01',
+        cpfLimpo: '11111111111',
+        proprietario: 'ESTELITA MARIA DA SILVA.xlsx',
+        laudo: '9206',
+        totalCalculado: 18000,
+        totalReportado: 18000,
+      },
+    });
+    const uSemLaudo = makeBaseUnit({
+      id: 'u-sem-laudo',
+      nomeArquivoPdf: 'QB_U02_LE_22222222222_Amara_Leite.pdf',
+      cabecalho: {
+        ...makeBaseUnit().cabecalho,
+        selo: 'B',
+        quadra: 'B',
+        unidadeHabitacional: '2',
+        cpfLimpo: '22222222222',
+        proprietario: 'Amara Leite da Silva.pdf',
+      },
+      osExcelSnapshot: {
+        ...makeBaseUnit().osExcelSnapshot,
+        arquivo: 'Amara Leite da Silva.xlsx',
+        seloUh: 'B02',
+        cpfLimpo: '22222222222',
+        proprietario: 'Amara Leite da Silva.pdf',
+        laudo: '',
+        totalCalculado: 15000,
+        totalReportado: 15000,
+      },
+    });
+
+    db.morarBemUnits = [uComLaudo, uSemLaudo];
+    const res = buildPreExecAudit(db, 16200);
+    const rowG1 = res.rows.find((r) => r.selo === 'G1');
+    const rowB2 = res.rows.find((r) => r.selo === 'B2');
+
+    expect(rowG1?.laudo).toBe('9206');
+    expect(rowG1?.titular).toBe('ESTELITA MARIA DA SILVA');
+    expect(rowB2?.laudo).toBe('—');
+    expect(rowB2?.titular).toBe('Amara Leite da Silva');
+
+    expect(res.summary.orcamentoTotalTeto).toBe(32400);
+    expect(res.summary.valorTotalProjetado).toBe(33000);
+    expect(res.summary.saldoOuEstouro).toBe(600);
+    expect(res.summary.acimaTetoQtd).toBe(1);
+    expect(res.summary.acimaTetoExcessoValor).toBe(1800);
+    expect(res.summary.percentualTeto).toBe(101.85);
+  });
+
+  test('parser Excel captura coluna Nº Laudo mesmo preenchida só na 2ª linha do CPF e remove zeros do Selo', async () => {
+    const { formatarSeloUhCodigo, limparNomeTitular, parseNomeArquivoLaudo } = await import(
+      '../lib/morarBemEngine'
+    );
+    expect(formatarSeloUhCodigo('A01')).toBe('A1');
+    expect(formatarSeloUhCodigo('A02')).toBe('A2');
+    expect(formatarSeloUhCodigo('G01')).toBe('G1');
+    expect(formatarSeloUhCodigo('A22')).toBe('A22');
+    expect(formatarSeloUhCodigo('A202')).toBe('A202');
+    expect(formatarSeloUhCodigo('A00')).toBe('A0');
+    expect(parseNomeArquivoLaudo('QG_U01_LE_11111111111_Estelita_Silva.xlsx').seloUh).toBe('G1');
+    expect(parseNomeArquivoLaudo('QG_U01_LE_11111111111_Estelita_Silva.xlsx').proprietario).toBe(
+      'Estelita Silva'
+    );
+    expect(limparNomeTitular('ESTELITA MARIA DA SILVA.xlsx')).toBe('ESTELITA MARIA DA SILVA');
+    expect(limparNomeTitular('Amara Leite da Silva.pdf')).toBe('Amara Leite da Silva');
+
+    const wb = XLSX.utils.book_new();
+    const aoa = [
+      ['TÍTULO'],
+      ['META'],
+      [
+        'Nº Laudo', 'Data visita', 'Titular', 'CPF', 'Município', 'Núcleo', 'Poligonal',
+        'Setor', 'Quadra', 'Unidade', 'Lote', 'Item', 'Tipo de serviço', 'Código SINAPI',
+        'Serviço', 'Unidade medida', 'Quantidade', 'Preço unitário', 'Valor total',
+      ],
+      [
+        '', '10/01/2027', 'Maria Teste.xlsx', '079.440.154-64', 'RECIFE', 'N1', 'Pol 1',
+        'S1', 'QG', 'U01', 'L1', '1', 'REVESTIMENTOS', '87535',
+        'Reboco interno', 'M²', 10, 42, 420,
+      ],
+      [
+        '4380', '10/01/2027', 'Maria Teste.xlsx', '079.440.154-64', 'RECIFE', 'N1', 'Pol 1',
+        'S1', 'QG', 'U01', 'L1', '2', 'PINTURA', '88489',
+        'Pintura látex', 'M²', 5, 20, 100,
+      ],
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Dados');
+    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const file = new File([buf], 'Maria Teste.xlsx');
+
+    const records = await extrairOsExcelPorCpf(file);
+    expect(records.length).toBe(1);
+    expect(records[0].snapshot.laudo).toBe('4380');
+    expect(records[0].snapshot.seloUh).toBe('G1');
+    expect(records[0].snapshot.proprietario).toBe('Maria Teste');
+  });
+
+  test('deduplica registros repetidos com o mesmo CPF sem dobrar linhas nem o orçamento do lote', () => {
+    const db = createEmptyDatabase();
+    const u1 = makeBaseUnit({
+      id: 'dup-old-id',
+      nomeArquivoPdf: 'QA_U01_LE_07944015464_Maria_Silva.pdf',
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, laudo: '' },
+    });
+    const u2 = makeBaseUnit({
+      id: 'dup-new-id',
+      nomeArquivoPdf: '',
+      osExcelSnapshot: { ...makeBaseUnit().osExcelSnapshot, laudo: '9206', totalCalculado: 1000 },
+    });
+    db.morarBemUnits = [u1, u2];
+    const res = buildPreExecAudit(db, 16200);
+    expect(res.rows.length).toBe(1);
+    expect(res.rows[0].parTipo).toBe('PAR_COMPLETO');
+    expect(res.rows[0].laudo).toBe('9206');
+    expect(res.summary.totalSelos).toBe(1);
+    expect(res.summary.valorTotalProjetado).toBe(1000);
+    expect(res.summary.orcamentoTotalTeto).toBe(16200);
   });
 });

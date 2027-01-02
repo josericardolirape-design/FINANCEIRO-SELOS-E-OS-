@@ -80,9 +80,28 @@ function openIDB(): Promise<IDBDatabase> {
   return cachedDbPromise;
 }
 
+function stripFileExtLocal(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/(?:\.(?:xlsx|xls|xlsm|csv|pdf))+(?:\s*\(\d+\))?$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripSeloZerosLocal(raw?: string | null): string {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s || s === '—' || s === '-') return s || '—';
+  const m = s.match(/^([A-Z]+)[-\s_·]*(\d+)$/);
+  if (m) {
+    return `${m[1]}${m[2].replace(/^0+/, '') || '0'}`;
+  }
+  return s;
+}
+
 function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
   const units = Array.isArray(raw.morarBemUnits) ? raw.morarBemUnits : [];
   const surveys = Array.isArray(raw.wcSurveys) ? raw.wcSurveys : [];
+  const measurements = Array.isArray(raw.wireMeasurements) ? raw.wireMeasurements : [];
 
   const formatCpf = (d: string) =>
     d.length === 11
@@ -90,9 +109,7 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
       : '';
 
   const parseFn = (fn?: string) => {
-    const base = String(fn || '')
-      .replace(/\.pdf$/i, '')
-      .trim();
+    const base = stripFileExtLocal(fn);
     const parts = base.split(/[_-]+/).filter(Boolean);
     if (parts.length < 5) return null;
     const cpf = parts[3].replace(/\D/g, '');
@@ -100,11 +117,9 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
     const p0 = parts[0].toUpperCase();
     const selo = p0.replace(/^Q(?=[A-Z0-9])/i, '').trim() || p0.charAt(0);
     const uhDigits = parts[1].replace(/\D/g, '');
-    const uh = uhDigits ? String(Number.parseInt(uhDigits, 10)) : parts[1].toUpperCase();
-    const seloUh = uhDigits
-      ? `${selo}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
-      : `${selo}${uh}`;
-    const nome = parts.slice(4).join(' ').replace(/\s+/g, ' ').trim();
+    const uh = uhDigits ? uhDigits.replace(/^0+/, '') || '0' : parts[1].toUpperCase();
+    const seloUh = uhDigits ? `${selo}${uh}` : `${selo}${uh}`;
+    const nome = stripFileExtLocal(parts.slice(4).join(' '));
     return { selo, uh, seloUh, cpf, cpfFmt: formatCpf(cpf), nome };
   };
 
@@ -117,22 +132,84 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
       .replace(/\s+/g, ' ')
       .trim();
 
-  const normalizedUnits = units.map((u) => {
-    const parsed = parseFn(u.nomeArquivoPdf);
-    if (!parsed) return u;
-    return {
-      ...u,
-      cabecalho: {
-        ...u.cabecalho,
-        selo: parsed.selo,
-        quadra: parsed.selo,
-        unidadeHabitacional: parsed.uh,
-        cpfLimpo: parsed.cpf,
-        cpf: parsed.cpfFmt,
-        proprietario: u.cabecalho.proprietario || parsed.nome,
-      },
-    };
-  });
+  const normalizedUnits = (() => {
+    const out: MorarBemUnit[] = [];
+    const byCpf = new Map<string, number>();
+    for (const u of units) {
+      const parsed = parseFn(u.nomeArquivoPdf);
+      const cleanProp = stripFileExtLocal(u.cabecalho?.proprietario || '');
+      const cleanSelo = stripSeloZerosLocal(u.cabecalho?.selo || '');
+      const rawUh = String(u.cabecalho?.unidadeHabitacional || '').trim();
+      const cleanUh = /^\d+$/.test(rawUh) ? rawUh.replace(/^0+/, '') || '0' : rawUh;
+      const nextSnap = u.osExcelSnapshot
+        ? {
+            ...u.osExcelSnapshot,
+            seloUh: u.osExcelSnapshot.seloUh
+              ? stripSeloZerosLocal(u.osExcelSnapshot.seloUh)
+              : u.osExcelSnapshot.seloUh,
+            proprietario: u.osExcelSnapshot.proprietario
+              ? stripFileExtLocal(u.osExcelSnapshot.proprietario)
+              : u.osExcelSnapshot.proprietario,
+          }
+        : u.osExcelSnapshot;
+
+      const normUnit: MorarBemUnit = !parsed
+        ? {
+            ...u,
+            cabecalho: {
+              ...u.cabecalho,
+              selo: u.cabecalho?.selo ? cleanSelo : u.cabecalho?.selo,
+              unidadeHabitacional: cleanUh,
+              proprietario: cleanProp || u.cabecalho?.proprietario,
+            },
+            osExcelSnapshot: nextSnap,
+          }
+        : {
+            ...u,
+            cabecalho: {
+              ...u.cabecalho,
+              selo: parsed.selo,
+              quadra: parsed.selo,
+              unidadeHabitacional: parsed.uh,
+              cpfLimpo: parsed.cpf,
+              cpf: parsed.cpfFmt,
+              proprietario: cleanProp || parsed.nome,
+            },
+            osExcelSnapshot: nextSnap,
+          };
+
+      const cpfKey = String(
+        normUnit.cabecalho?.cpfLimpo || normUnit.cabecalho?.cpf || normUnit.osExcelSnapshot?.cpfLimpo || ''
+      ).replace(/\D/g, '');
+      if (cpfKey.length === 11) {
+        const exIdx = byCpf.get(cpfKey);
+        if (exIdx !== undefined) {
+          const ex = out[exIdx];
+          const exHasPdf = Boolean(ex.nomeArquivoPdf && ex.nomeArquivoPdf.trim().length > 0);
+          const curHasPdf = Boolean(normUnit.nomeArquivoPdf && normUnit.nomeArquivoPdf.trim().length > 0);
+          const exHasExcel = Boolean(ex.osExcelSnapshot && ex.osExcelSnapshot.itens.length > 0);
+          const curHasExcel = Boolean(normUnit.osExcelSnapshot && normUnit.osExcelSnapshot.itens.length > 0);
+          const base = curHasPdf && !exHasPdf ? normUnit : ex;
+          const bestSnap = curHasExcel && !exHasExcel ? normUnit.osExcelSnapshot : ex.osExcelSnapshot;
+          const bestLaudo =
+            String(bestSnap?.laudo || '').trim() ||
+            String(normUnit.osExcelSnapshot?.laudo || '').trim() ||
+            String(ex.osExcelSnapshot?.laudo || '').trim();
+          out[exIdx] = {
+            ...base,
+            osExcelSnapshot: bestSnap ? { ...bestSnap, laudo: bestLaudo || bestSnap.laudo } : bestSnap,
+            wcAnaliseExcel: base.wcAnaliseExcel || normUnit.wcAnaliseExcel || ex.wcAnaliseExcel,
+            valorPago: base.valorPago ?? normUnit.valorPago ?? ex.valorPago,
+            dataPagamento: base.dataPagamento || normUnit.dataPagamento || ex.dataPagamento,
+          };
+          continue;
+        }
+        byCpf.set(cpfKey, out.length);
+      }
+      out.push(normUnit);
+    }
+    return out;
+  })();
 
   const unitById = new Map<string, MorarBemUnit>();
   const unitByNome = new Map<string, MorarBemUnit>();
@@ -147,7 +224,12 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
     const linked =
       (s.morarBemId ? unitById.get(s.morarBemId) : undefined) ||
       (nn.length >= 4 ? unitByNome.get(nn) : undefined);
-    if (!linked) return s;
+    if (!linked) {
+      return {
+        ...s,
+        seloUh: s.seloUh ? stripSeloZerosLocal(s.seloUh) : s.seloUh,
+      };
+    }
     const parsed = parseFn(linked.nomeArquivoPdf);
     const seloBase =
       parsed?.selo ||
@@ -160,27 +242,36 @@ function normalizarUnidadesESurveys(raw: Partial<AppDatabase>) {
     const seloUh =
       parsed?.seloUh ||
       (seloBase && uhDigits
-        ? `${seloBase}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
-        : s.seloUh);
+        ? `${seloBase}${uhDigits.replace(/^0+/, '') || '0'}`
+        : stripSeloZerosLocal(s.seloUh));
     const cpfDigits = String(
       s.cpf || parsed?.cpf || linked.cabecalho.cpfLimpo || ''
     ).replace(/\D/g, '');
     return {
       ...s,
-      seloUh: seloUh || s.seloUh,
+      seloUh: seloUh || stripSeloZerosLocal(s.seloUh),
       cpf: cpfDigits.length === 11 ? formatCpf(cpfDigits) : s.cpf || '',
       morarBemId: s.morarBemId || linked.id,
     };
   });
 
-  return { morarBemUnits: normalizedUnits, wcSurveys: normalizedSurveys };
+  const normalizedMeasurements = measurements.map((m) => ({
+    ...m,
+    seloUh: m.seloUh ? stripSeloZerosLocal(m.seloUh) : m.seloUh,
+  }));
+
+  return {
+    morarBemUnits: normalizedUnits,
+    wcSurveys: normalizedSurveys,
+    wireMeasurements: normalizedMeasurements,
+  };
 }
 
 function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDatabase {
   const base = createEmptyDatabase();
   if (!raw || typeof raw !== 'object') return base;
   const rawTeto = Number(raw.tetoPrograma);
-  const { morarBemUnits, wcSurveys } = normalizarUnidadesESurveys(raw);
+  const { morarBemUnits, wcSurveys, wireMeasurements } = normalizarUnidadesESurveys(raw);
   return {
     schemaVersion: 1,
     lastModified: raw.lastModified || base.lastModified,
@@ -199,7 +290,7 @@ function mergeWithDefaults(raw: Partial<AppDatabase> | null | undefined): AppDat
       ...DEFAULT_WIRE_FORMULA,
       ...(raw.wireFormula && typeof raw.wireFormula === 'object' ? raw.wireFormula : {}),
     },
-    wireMeasurements: Array.isArray(raw.wireMeasurements) ? raw.wireMeasurements : [],
+    wireMeasurements,
     wcSurveys,
     poligonais: Array.isArray(raw.poligonais) ? deduplicarPoligonais(raw.poligonais) : [],
   };

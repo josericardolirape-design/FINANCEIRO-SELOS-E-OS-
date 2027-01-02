@@ -240,29 +240,57 @@ export interface PreExecBatchSummary {
   soPdfQtd: number;
   soExcelQtd: number;
   tetoPadrao: number;
+  orcamentoTotalTeto: number;
+  valorTotalProjetado: number;
+  /** Positivo = estouro previsto; negativo ou zero = dentro do orçamento do lote. */
+  saldoOuEstouro: number;
+  percentualTeto: number;
+  acimaTetoQtd: number;
+  acimaTetoExcessoValor: number;
   divergenciasUnitarioTotal: number;
   servicosFaltantesTotal: number;
+}
+
+/**
+ * Remove zeros à esquerda da parte numérica do código do Selo, mantendo '0' se o número for zero.
+ * Ex.: "A01" -> "A1", "A02" -> "A2", "G01" -> "G1", "A22" -> "A22", "A202" -> "A202", "A00" -> "A0".
+ */
+export function formatarSeloSemZeros(raw?: string | null): string {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s || s === '—' || s === '-') return s || '—';
+  const m = s.match(/^([A-Z]+)[-\s_·]*(\d+)$/);
+  if (m) {
+    const num = m[2].replace(/^0+/, '') || '0';
+    return `${m[1]}${num}`;
+  }
+  return s;
 }
 
 function resolveSeloDisplay(unit: MorarBemUnit): string {
   const fromPdfName = unit.nomeArquivoPdf
     ? parseNomeArquivoLaudo(unit.nomeArquivoPdf)
     : null;
-  if (fromPdfName?.matchedPattern && fromPdfName.seloUh) return fromPdfName.seloUh;
+  if (fromPdfName?.matchedPattern && fromPdfName.seloUh) {
+    return formatarSeloSemZeros(fromPdfName.seloUh);
+  }
 
   const fromExcelName = unit.osExcelSnapshot?.arquivo
     ? parseNomeArquivoLaudo(unit.osExcelSnapshot.arquivo)
     : null;
-  if (fromExcelName?.matchedPattern && fromExcelName.seloUh) return fromExcelName.seloUh;
-
-  if (unit.osExcelSnapshot?.seloUh) {
-    return formatarSeloUhCodigo(unit.osExcelSnapshot.seloUh);
+  if (fromExcelName?.matchedPattern && fromExcelName.seloUh) {
+    return formatarSeloSemZeros(fromExcelName.seloUh);
   }
 
-  return formatarSeloUhCodigo(
-    unit.cabecalho.selo || unit.cabecalho.quadra || '',
-    unit.cabecalho.unidadeHabitacional,
-    unit.nomeArquivoPdf
+  if (unit.osExcelSnapshot?.seloUh) {
+    return formatarSeloSemZeros(formatarSeloUhCodigo(unit.osExcelSnapshot.seloUh));
+  }
+
+  return formatarSeloSemZeros(
+    formatarSeloUhCodigo(
+      unit.cabecalho.selo || unit.cabecalho.quadra || '',
+      unit.cabecalho.unidadeHabitacional,
+      unit.nomeArquivoPdf
+    )
   );
 }
 
@@ -443,16 +471,20 @@ function auditarSeteGruposBasicos(
 ): BasicGroupCheck[] {
   const obsClean = String(observacoesLiteral || '').replace(/\s+/g, ' ').trim();
   const hasGeneralRefusal = GENERAL_REFUSAL_RE.test(obsClean);
+  // Pré-normaliza cada item uma única vez (evita repetir NFKD 7x por item)
+  const normItems = pdfItens.map((it) => ({
+    ctx: normText(`${it.categoria} ${it.descricao}`),
+    cod: String(it.codigoSinapi || '').trim().toUpperCase(),
+    valorTotal: round2(Number(it.valorTotal) || 0),
+  }));
 
   return SEVEN_BASIC_GROUPS.map((g) => {
     let itensCount = 0;
     let valorTotal = 0;
-    for (const it of pdfItens) {
-      const ctx = normText(`${it.categoria} ${it.descricao}`);
-      const cod = String(it.codigoSinapi || '').trim().toUpperCase();
-      if (g.matchItem(ctx, cod)) {
+    for (const it of normItems) {
+      if (g.matchItem(it.ctx, it.cod)) {
         itensCount += 1;
-        valorTotal = round2(valorTotal + round2(Number(it.valorTotal) || 0));
+        valorTotal = round2(valorTotal + it.valorTotal);
       }
     }
 
@@ -517,13 +549,25 @@ function summarizeObs(obs: string): string {
   return clean.length > 96 ? `${clean.slice(0, 93).trim()}...` : clean;
 }
 
+const BRL_SHORT_FORMATTER = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 function formatBRLShort(v: number): string {
-  return v.toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return BRL_SHORT_FORMATTER.format(Number.isFinite(v) ? v : 0);
+}
+
+function cleanTitularDisplay(raw: string): string {
+  return (
+    String(raw || '')
+      .trim()
+      .replace(/(?:\.(?:xlsx|xls|xlsm|csv|pdf))+(?:\s*\(\d+\))?$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Beneficiário'
+  );
 }
 
 export function buildPreExecAudit(
@@ -539,7 +583,44 @@ export function buildPreExecAudit(
   const rows: PreExecAuditRow[] = [];
   const seenCpfs = new Set<string>();
 
+  // Deduplica unidades repetidas com o mesmo CPF (evita linhas duplicadas e soma em dobro no orçamento)
+  const uniqueUnits: MorarBemUnit[] = [];
+  const unitIdxByCpf = new Map<string, number>();
   for (const unit of db.morarBemUnits) {
+    const cpfKey = normalizarCpf11(
+      unit.cabecalho.cpfLimpo || unit.cabecalho.cpf || unit.osExcelSnapshot?.cpfLimpo
+    );
+    if (cpfKey.length === 11) {
+      const exIdx = unitIdxByCpf.get(cpfKey);
+      if (exIdx !== undefined) {
+        const ex = uniqueUnits[exIdx];
+        const exHasPdf = Boolean(ex.nomeArquivoPdf && ex.nomeArquivoPdf.trim().length > 0);
+        const curHasPdf = Boolean(unit.nomeArquivoPdf && unit.nomeArquivoPdf.trim().length > 0);
+        const exHasExcel = Boolean(ex.osExcelSnapshot && ex.osExcelSnapshot.itens.length > 0);
+        const curHasExcel = Boolean(unit.osExcelSnapshot && unit.osExcelSnapshot.itens.length > 0);
+        const mergedExcel = curHasExcel && !exHasExcel ? unit.osExcelSnapshot : ex.osExcelSnapshot;
+        const mergedPdfBase = curHasPdf && !exHasPdf ? unit : ex;
+        const bestLaudo =
+          String(mergedExcel?.laudo || '').trim() ||
+          String(unit.osExcelSnapshot?.laudo || '').trim() ||
+          String(ex.osExcelSnapshot?.laudo || '').trim();
+        uniqueUnits[exIdx] = {
+          ...mergedPdfBase,
+          osExcelSnapshot: mergedExcel
+            ? { ...mergedExcel, laudo: bestLaudo || mergedExcel.laudo }
+            : mergedExcel,
+          wcAnaliseExcel: mergedPdfBase.wcAnaliseExcel || unit.wcAnaliseExcel || ex.wcAnaliseExcel,
+          valorPago: mergedPdfBase.valorPago ?? unit.valorPago ?? ex.valorPago,
+          dataPagamento: mergedPdfBase.dataPagamento || unit.dataPagamento || ex.dataPagamento,
+        };
+        continue;
+      }
+      unitIdxByCpf.set(cpfKey, uniqueUnits.length);
+    }
+    uniqueUnits.push(unit);
+  }
+
+  for (const unit of uniqueUnits) {
     const cpfLimpo = normalizarCpf11(
       unit.cabecalho.cpfLimpo || unit.cabecalho.cpf || unit.osExcelSnapshot?.cpfLimpo
     );
@@ -570,11 +651,12 @@ export function buildPreExecAudit(
       : null;
 
     const selo = resolveSeloDisplay(unit);
-    const laudo = unit.osExcelSnapshot?.laudo || unit.cabecalho.unidadeHabitacional || '—';
-    const titular =
+    const laudo = String(unit.osExcelSnapshot?.laudo || '').trim() || '—';
+    const titular = cleanTitularDisplay(
       unit.osExcelSnapshot?.proprietario ||
-      unit.cabecalho.proprietario ||
-      'Beneficiário';
+        unit.cabecalho.proprietario ||
+        'Beneficiário'
+    );
     const observacoesLiteral = (
       unit.leituraPdf?.observacoes ||
       (hasPdf ? unit.cabecalho.diagnosticoInicial : '') ||
@@ -737,9 +819,9 @@ export function buildPreExecAudit(
       id: `selos-${rec.id}`,
       cpfLimpo,
       cpfMascarado: mascararCpfLgpd(cpfLimpo),
-      selo: formatarSeloUhCodigo(rec.quadra || rec.quadraUh || '', rec.uh),
-      laudo: rec.boletimMedicao || '—',
-      titular: rec.beneficiario || 'Beneficiário (Planilha Selos)',
+      selo: formatarSeloSemZeros(formatarSeloUhCodigo(rec.quadra || rec.quadraUh || '', rec.uh)),
+      laudo: String(rec.boletimMedicao || '').trim() || '—',
+      titular: cleanTitularDisplay(rec.beneficiario || 'Beneficiário (Planilha Selos)'),
       poligonal: rec.poligonal || rec.nucleo || '—',
       municipio: rec.municipio || '—',
       parTipo: 'SO_EXCEL',
@@ -796,12 +878,25 @@ export function buildPreExecAudit(
     soPdfQtd: 0,
     soExcelQtd: 0,
     tetoPadrao: round2(tetoPadrao),
+    orcamentoTotalTeto: round2(rows.length * tetoPadrao),
+    valorTotalProjetado: 0,
+    saldoOuEstouro: 0,
+    percentualTeto: 0,
+    acimaTetoQtd: 0,
+    acimaTetoExcessoValor: 0,
     divergenciasUnitarioTotal: 0,
     servicosFaltantesTotal: 0,
   };
 
   for (const r of rows) {
     const refVal = r.valorExcel ?? r.valorPdf ?? 0;
+    summary.valorTotalProjetado = round2(summary.valorTotalProjetado + refVal);
+    if (r.acimaDoTeto) {
+      summary.acimaTetoQtd += 1;
+      summary.acimaTetoExcessoValor = round2(
+        summary.acimaTetoExcessoValor + Math.max(0, refVal - tetoPadrao)
+      );
+    }
     summary.divergenciasUnitarioTotal += r.divergenciasUnitarioCount;
     if (r.servicosFaltantesSemJustificativa.length > 0) {
       summary.servicosFaltantesTotal += 1;
@@ -819,6 +914,12 @@ export function buildPreExecAudit(
       else summary.soExcelQtd += 1;
     }
   }
+
+  summary.saldoOuEstouro = round2(summary.valorTotalProjetado - summary.orcamentoTotalTeto);
+  summary.percentualTeto =
+    summary.orcamentoTotalTeto > 0
+      ? round2((summary.valorTotalProjetado / summary.orcamentoTotalTeto) * 100)
+      : 0;
 
   return { rows, summary };
 }

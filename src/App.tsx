@@ -184,6 +184,7 @@ export default function App() {
   const cloudLoadedForUidRef = useRef<string | null>(null);
   const isSyncingCloudRef = useRef(false);
   const skipNextSaveRef = useRef(false);
+  const skipNextCloudSyncRef = useRef(false);
   const dbRef = useRef<AppDatabase>(db);
   dbRef.current = db;
 
@@ -215,19 +216,39 @@ export default function App() {
       .finally(() => setDbReady(true));
   }, []);
 
-  // Persist local database changes automatically (debounced)
+  // Persist local database changes automatically (debounced + idle to avoid UI stalls)
   useEffect(() => {
     if (!dbReady) return;
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
       return;
     }
+    let idleId: number | null = null;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
-      saveDatabase(db).catch(() => undefined);
-    }, 1200);
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(
+          () => {
+            saveDatabase(dbRef.current).catch(() => undefined);
+          },
+          { timeout: 2000 }
+        );
+      } else {
+        saveDatabase(dbRef.current).catch(() => undefined);
+      }
+    }, 2500);
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      const win = window as Window & {
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
     };
   }, [db, dbReady]);
 
@@ -298,10 +319,15 @@ export default function App() {
         if (cancelled) return;
         manifestRef.current = res.manifest;
         if (res.hasRemoteData) {
+          // Nunca dispara gravação em massa automática ao abrir o app (evita travamento da aba).
+          // Selo sem zeros e Titular limpo já são exibidos imediatamente e salvos no próximo envio incremental.
+          skipNextCloudSyncRef.current = true;
           setDb(res.db);
           setCloudSync({
             status: 'ok',
-            message: 'Dados sincronizados com o Firebase Firestore.',
+            message: res.needsCloudNormalization
+              ? 'Dados carregados e normalizados na tela (Selo/Titular). Clique em "Enviar p/ Firestore" em Nuvem quando quiser gravar na nuvem.'
+              : 'Dados sincronizados com o Firebase Firestore.',
             lastSyncAt: res.manifest.lastSyncAt,
           });
         } else {
@@ -329,6 +355,10 @@ export default function App() {
     if (!dbReady || !user || !user.emailVerified) return;
     if (cloudLoadedForUidRef.current !== user.uid) return;
     if (cloudSync.status === 'loading') return;
+    if (skipNextCloudSyncRef.current) {
+      skipNextCloudSyncRef.current = false;
+      return;
+    }
 
     const hasAnySmallData = hasAutoSyncData(db, manifestRef.current.rootHash);
     if (!hasAnySmallData) return;
@@ -490,8 +520,11 @@ export default function App() {
       });
       manifestRef.current = res.manifest;
       if (res.hasRemoteData) {
+        skipNextCloudSyncRef.current = true;
         setDb(res.db);
-        const msg = 'Dados baixados do Firebase Firestore com sucesso.';
+        const msg = res.needsCloudNormalization
+          ? 'Dados baixados e exibidos com Selo/Titular normalizados.'
+          : 'Dados baixados do Firebase Firestore com sucesso.';
         setCloudSync({
           status: 'ok',
           message: msg,
@@ -624,7 +657,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#FCF9F4] text-[#231611]">
       {/* Barra superior limpa: 3 zonas (Marca · Modo Completo/Avançado · Nuvem) */}
-      <header className="no-print sticky top-0 z-30 border-b border-[#E8DFD3] bg-[#FFFDF9]/95 backdrop-blur-md">
+      <header className="no-print sticky top-0 z-30 border-b border-[#E8DFD3] bg-[#FFFDF9]">
         <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6">
           {/* Zona 1: Marca em 1 linha */}
           <button

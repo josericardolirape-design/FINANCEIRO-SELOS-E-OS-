@@ -28,6 +28,7 @@ import {
 } from './firebase';
 import {
   buildPreExecAudit,
+  formatarSeloSemZeros,
   normalizarCpf11,
   type PreExecAuditRow,
 } from './preExecAudit';
@@ -36,7 +37,7 @@ import { mesclarUnidadesMorarBem } from './morarBemEngine';
 const SELOS_BATCH_SIZE = 500;
 const SINAPI_BANCO_BATCH_SIZE = 200;
 const SINAPI_SELO_MAX_ENTRIES = 500;
-const WRITE_BATCH_OP_LIMIT = 150;
+const WRITE_BATCH_OP_LIMIT = 40;
 const MAX_ID_LENGTH = 128;
 
 export interface RemoteSyncManifest {
@@ -98,6 +99,66 @@ export function getUnitCloudDocId(unit: MorarBemUnit): string {
   const cpf = normalizarCpf11(unit.cabecalho?.cpfLimpo || '');
   if (cpf.length === 11) return `cpf_${cpf}`;
   return sanitizeDocId(unit.id, 'uh');
+}
+
+function stripFileExtCloud(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/(?:\.(?:xlsx|xls|xlsm|csv|pdf))+(?:\s*\(\d+\))?$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeUnitForCloud(unit: MorarBemUnit): {
+  unit: MorarBemUnit;
+  changed: boolean;
+} {
+  const oldSelo = unit.cabecalho?.selo ?? '';
+  const newSelo = oldSelo ? formatarSeloSemZeros(oldSelo) : oldSelo;
+  const oldUh = String(unit.cabecalho?.unidadeHabitacional ?? '');
+  const newUh = /^\d+$/.test(oldUh.trim())
+    ? oldUh.trim().replace(/^0+/, '') || '0'
+    : oldUh;
+  const oldProp = unit.cabecalho?.proprietario ?? '';
+  const newProp = oldProp ? stripFileExtCloud(oldProp) : oldProp;
+  const cabChanged = newSelo !== oldSelo || newUh !== oldUh || newProp !== oldProp;
+
+  let nextSnap = unit.osExcelSnapshot;
+  let snapChanged = false;
+  if (unit.osExcelSnapshot) {
+    const oldSnapSelo = unit.osExcelSnapshot.seloUh ?? '';
+    const newSnapSelo = oldSnapSelo ? formatarSeloSemZeros(oldSnapSelo) : oldSnapSelo;
+    const oldSnapProp = unit.osExcelSnapshot.proprietario ?? '';
+    const newSnapProp = oldSnapProp ? stripFileExtCloud(oldSnapProp) : oldSnapProp;
+    if (newSnapSelo !== oldSnapSelo || newSnapProp !== oldSnapProp) {
+      snapChanged = true;
+      nextSnap = {
+        ...unit.osExcelSnapshot,
+        seloUh: newSnapSelo,
+        proprietario: newSnapProp,
+      };
+    }
+  }
+
+  if (!cabChanged && !snapChanged) {
+    return { unit, changed: false };
+  }
+
+  return {
+    unit: {
+      ...unit,
+      cabecalho: cabChanged
+        ? {
+            ...unit.cabecalho,
+            selo: newSelo,
+            unidadeHabitacional: newUh,
+            proprietario: newProp,
+          }
+        : unit.cabecalho,
+      osExcelSnapshot: nextSnap,
+    },
+    changed: true,
+  };
 }
 
 function stripUnsafeForFirestore<T>(value: T): T {
@@ -286,6 +347,7 @@ class BatchQueue {
           op.onCommitted?.();
         }
         onBatchCommitted?.();
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
       } catch (error) {
         const rawMsg = error instanceof Error ? error.message : String(error);
         const isPermOrNotFound =
@@ -321,6 +383,7 @@ class BatchQueue {
             onBatchCommitted?.();
             handleFirestoreError(singleErr, OperationType.WRITE, opPath);
           }
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         }
         onBatchCommitted?.();
       }
@@ -546,11 +609,18 @@ export async function syncDatabaseDiffToFirestore(
     new Promise<void>((resolve) => {
       window.setTimeout(resolve, 0);
     });
+  let sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const maybeYield = async () => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - sliceStart >= 12) {
+      await yieldToMain();
+      sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  };
 
   // 2. morarBemUnits (upsert determinístico por CPF: cpf_<11 dígitos>)
   onProgress?.('Sincronizando UHs / laudos PDF...');
   const currentUnitIds = new Set<string>();
-  let unitIdx = 0;
   for (const unit of database.morarBemUnits) {
     const docId = getUnitCloudDocId(unit);
     if (currentUnitIds.has(docId)) continue;
@@ -561,10 +631,7 @@ export async function syncDatabaseDiffToFirestore(
       skippedDocs++;
       continue;
     }
-    if (unitIdx > 0 && unitIdx % 4 === 0) {
-      await yieldToMain();
-    }
-    unitIdx++;
+    await maybeYield();
     const data = buildUnitDocData(uid, unit);
     if (prevHash === data.contentHash) {
       skippedDocs++;
@@ -609,20 +676,19 @@ export async function syncDatabaseDiffToFirestore(
 
   // 2b. auditoria_os (resumo estruturado ultra-leve, chave única cpf_<11 dígitos>)
   onProgress?.('Sincronizando resumo leve auditoria_os...');
+  await yieldToMain();
   const tetoPadrao = Number.isFinite(database.tetoPrograma) && database.tetoPrograma > 0
     ? database.tetoPrograma
     : 16200;
   const auditoriaRows = buildPreExecAudit(database, tetoPadrao).rows;
   const currentAudIds = new Set<string>();
-  let audIdx = 0;
   for (const row of auditoriaRows) {
     const cpf = normalizarCpf11(row.cpfLimpo);
     if (cpf.length !== 11) continue;
     const docId = `cpf_${cpf}`;
     if (currentAudIds.has(docId)) continue;
     currentAudIds.add(docId);
-    if (audIdx > 0 && audIdx % 20 === 0) await yieldToMain();
-    audIdx++;
+    await maybeYield();
     const data = buildAuditoriaOsDocData(uid, row, tetoPadrao);
     const prevHash = prevManifest.auditoriaOs.get(docId);
     if (prevHash === data.contentHash) {
@@ -987,6 +1053,7 @@ export interface LoadFirestoreResult {
   db: AppDatabase;
   manifest: RemoteSyncManifest;
   hasRemoteData: boolean;
+  needsCloudNormalization: boolean;
 }
 
 export async function loadDatabaseFromFirestore(
@@ -1025,8 +1092,11 @@ export async function loadDatabaseFromFirestore(
       db: fallbackDb,
       manifest,
       hasRemoteData: false,
+      needsCloudNormalization: false,
     };
   }
+
+  let needsCloudNormalization = false;
 
   // morarBemUnits
   onProgress?.('Baixando UHs / laudos do Firestore...');
@@ -1040,11 +1110,27 @@ export async function loadDatabaseFromFirestore(
     );
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
-      const d = docSnap.data() as { unit?: MorarBemUnit; contentHash?: string };
+      const d = docSnap.data() as {
+        unit?: MorarBemUnit;
+        selo?: string;
+        contentHash?: string;
+      };
       if (d.unit) {
-        morarBemUnits.push(d.unit);
-        if (d.contentHash) unitHashCache.set(d.unit, d.contentHash);
-        manifest.morarBemUnits.set(docSnap.id, d.contentHash || '');
+        const norm = normalizeUnitForCloud(d.unit);
+        const topSeloOutdated =
+          typeof d.selo === 'string' && d.selo !== formatarSeloSemZeros(d.selo);
+        if (norm.changed || topSeloOutdated) {
+          needsCloudNormalization = true;
+        }
+        morarBemUnits.push(norm.unit);
+        // Só reaproveita hash se o registro já estiver normalizado (permite atualizar docs antigos no Firestore)
+        if (!norm.changed && !topSeloOutdated && d.contentHash) {
+          unitHashCache.set(norm.unit, d.contentHash);
+        }
+        manifest.morarBemUnits.set(
+          docSnap.id,
+          norm.changed || topSeloOutdated ? '__normalize__' : d.contentHash || ''
+        );
       }
     });
   } catch (error) {
@@ -1061,8 +1147,22 @@ export async function loadDatabaseFromFirestore(
     );
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
-      const d = docSnap.data() as { contentHash?: string };
-      manifest.auditoriaOs.set(docSnap.id, d.contentHash || '');
+      const d = docSnap.data() as {
+        selo?: string;
+        titular?: string;
+        contentHash?: string;
+      };
+      const seloOutdated =
+        typeof d.selo === 'string' && d.selo !== formatarSeloSemZeros(d.selo);
+      const titularOutdated =
+        typeof d.titular === 'string' && d.titular !== stripFileExtCloud(d.titular);
+      if (seloOutdated || titularOutdated) {
+        needsCloudNormalization = true;
+      }
+      manifest.auditoriaOs.set(
+        docSnap.id,
+        seloOutdated || titularOutdated ? '__normalize__' : d.contentHash || ''
+      );
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, auditoriaPath);
@@ -1081,9 +1181,17 @@ export async function loadDatabaseFromFirestore(
     snap.forEach((docSnap) => {
       const d = docSnap.data() as { survey?: WcSurveyRecord; contentHash?: string };
       if (d.survey) {
-        wcSurveys.push(d.survey);
-        if (d.contentHash) wcHashCache.set(d.survey, d.contentHash);
-        manifest.wcSurveys.set(docSnap.id, d.contentHash || '');
+        const oldSelo = d.survey.seloUh ?? '';
+        const newSelo = oldSelo ? formatarSeloSemZeros(oldSelo) : oldSelo;
+        const surveyChanged = newSelo !== oldSelo;
+        const normSurvey = surveyChanged ? { ...d.survey, seloUh: newSelo } : d.survey;
+        if (surveyChanged) needsCloudNormalization = true;
+        wcSurveys.push(normSurvey);
+        if (!surveyChanged && d.contentHash) wcHashCache.set(normSurvey, d.contentHash);
+        manifest.wcSurveys.set(
+          docSnap.id,
+          surveyChanged ? '__normalize__' : d.contentHash || ''
+        );
       }
     });
   } catch (error) {
@@ -1106,9 +1214,17 @@ export async function loadDatabaseFromFirestore(
         contentHash?: string;
       };
       if (d.measurement) {
-        wireMeasurements.push(d.measurement);
-        if (d.contentHash) wireHashCache.set(d.measurement, d.contentHash);
-        manifest.wireMeasurements.set(docSnap.id, d.contentHash || '');
+        const oldSelo = d.measurement.seloUh ?? '';
+        const newSelo = oldSelo ? formatarSeloSemZeros(oldSelo) : oldSelo;
+        const measChanged = newSelo !== oldSelo;
+        const normMeas = measChanged ? { ...d.measurement, seloUh: newSelo } : d.measurement;
+        if (measChanged) needsCloudNormalization = true;
+        wireMeasurements.push(normMeas);
+        if (!measChanged && d.contentHash) wireHashCache.set(normMeas, d.contentHash);
+        manifest.wireMeasurements.set(
+          docSnap.id,
+          measChanged ? '__normalize__' : d.contentHash || ''
+        );
       }
     });
   } catch (error) {
@@ -1214,27 +1330,28 @@ export async function loadDatabaseFromFirestore(
       rootData.wireFormula && typeof rootData.wireFormula === 'object'
         ? (rootData.wireFormula as AppDatabase['wireFormula'])
         : fallbackDb.wireFormula,
-    morarBemUnits:
-      morarBemUnits.length === 0
-        ? fallbackDb.morarBemUnits
-        : mergeLocalUnsynced && fallbackDb.morarBemUnits.length > 0
-          ? (() => {
-              const cloudCpfs = new Set(
-                morarBemUnits
-                  .map((u) => normalizarCpf11(u.cabecalho?.cpfLimpo || ''))
-                  .filter((c) => c.length === 11)
-              );
-              const cloudDocIds = new Set(morarBemUnits.map((u) => getUnitCloudDocId(u)));
-              const localOnly = fallbackDb.morarBemUnits.filter((u) => {
-                const cpf = normalizarCpf11(u.cabecalho?.cpfLimpo || '');
-                if (cpf.length === 11 && cloudCpfs.has(cpf)) return false;
-                return !cloudDocIds.has(getUnitCloudDocId(u));
-              });
-              return localOnly.length > 0
-                ? mesclarUnidadesMorarBem(morarBemUnits, localOnly)
-                : morarBemUnits;
-            })()
-          : morarBemUnits,
+    morarBemUnits: (() => {
+      const dedupCloud =
+        morarBemUnits.length > 0 ? mesclarUnidadesMorarBem([], morarBemUnits) : [];
+      if (dedupCloud.length === 0) return fallbackDb.morarBemUnits;
+      if (mergeLocalUnsynced && fallbackDb.morarBemUnits.length > 0) {
+        const cloudCpfs = new Set(
+          dedupCloud
+            .map((u) => normalizarCpf11(u.cabecalho?.cpfLimpo || ''))
+            .filter((c) => c.length === 11)
+        );
+        const cloudDocIds = new Set(dedupCloud.map((u) => getUnitCloudDocId(u)));
+        const localOnly = fallbackDb.morarBemUnits.filter((u) => {
+          const cpf = normalizarCpf11(u.cabecalho?.cpfLimpo || '');
+          if (cpf.length === 11 && cloudCpfs.has(cpf)) return false;
+          return !cloudDocIds.has(getUnitCloudDocId(u));
+        });
+        return localOnly.length > 0
+          ? mesclarUnidadesMorarBem(dedupCloud, localOnly)
+          : dedupCloud;
+      }
+      return dedupCloud;
+    })(),
     wcSurveys:
       wcSurveys.length > 0 || !fallbackDb.wcSurveys.length
         ? wcSurveys
@@ -1259,5 +1376,6 @@ export async function loadDatabaseFromFirestore(
     db: mergedDb,
     manifest,
     hasRemoteData: true,
+    needsCloudNormalization,
   };
 }

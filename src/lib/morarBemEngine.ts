@@ -67,9 +67,24 @@ export interface ParsedLaudoFilename {
   matchedPattern: boolean;
 }
 
+function stripLeadingZerosNumber(digits: string): string {
+  const cleaned = String(digits || '').replace(/\D/g, '');
+  if (!cleaned) return '';
+  return cleaned.replace(/^0+/, '') || '0';
+}
+
+export function limparNomeTitular(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/(?:\.(?:xlsx|xls|xlsm|csv|pdf))+(?:\s*\(\d+\))?$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
- * Formata o código exibido de Selo / UH no padrão A01, B02, A12...
- * Ex.: ("QA", "U01") -> "A01", ("A", "1") -> "A01", ou a partir de nomeArquivoPdf.
+ * Formata o código exibido de Selo / UH sem zeros à esquerda no número: A1, B2, G1, A22, A202...
+ * Ex.: ("QA", "U01") -> "A1", ("A", "01") -> "A1", ("A", "00") -> "A0", ou a partir de nomeArquivoPdf.
  */
 export function formatarSeloUhCodigo(
   seloRaw: string,
@@ -91,18 +106,18 @@ export function formatarSeloUhCodigo(
 
   // Caso já venha no formato "QA - UH 01", "QD A - RH 1", "A · UH 6" ou "QA_U01"
   const comboMatch = seloLimpo.match(
-    /^Q?([A-Z0-9]+?)\s*(?:[-_/·]|\s+(?:UH|RH)\s+)\s*(?:UH|RH|U)?\s*0*(\d+)$/i
+    /^Q?([A-Z0-9]+?)\s*(?:[-_/·]|\s+(?:UH|RH)\s+)\s*(?:UH|RH|U)?\s*(\d+)$/i
   );
   if (comboMatch && !uhRaw) {
     const letra = comboMatch[1].replace(/^Q(?=[A-Z])/i, '') || comboMatch[1];
-    const num = String(Number.parseInt(comboMatch[2], 10)).padStart(2, '0');
+    const num = stripLeadingZerosNumber(comboMatch[2]);
     return `${letra}${num}`;
   }
 
-  // Se seloRaw já for "A01" ou "B12" e não houver uhRaw separada
-  const compactMatch = seloLimpo.match(/^Q?([A-Z]+)(\d{1,3})$/i);
+  // Se seloRaw já for "A01", "G01", "A22" ou "A202" e não houver uhRaw separada
+  const compactMatch = seloLimpo.match(/^Q?([A-Z]+)(\d+)$/i);
   if (compactMatch && (!uhRaw || uhRaw === '—' || uhRaw === '-')) {
-    const num = String(Number.parseInt(compactMatch[2], 10)).padStart(2, '0');
+    const num = stripLeadingZerosNumber(compactMatch[2]);
     return `${compactMatch[1].toUpperCase()}${num}`;
   }
 
@@ -116,13 +131,12 @@ export function formatarSeloUhCodigo(
     .replace(/\b(?:UH|RH)\b/gi, '')
     .replace(/\D/g, '');
   if (letraSelo && uhDigits) {
-    const numInt = Number.parseInt(uhDigits, 10);
-    const numPad = String(numInt).padStart(2, '0');
+    const numNorm = stripLeadingZerosNumber(uhDigits);
     const embeddedMatch = letraSelo.match(/^([A-Z]+)(\d+)$/);
-    if (embeddedMatch && Number.parseInt(embeddedMatch[2], 10) === numInt) {
-      return `${embeddedMatch[1]}${numPad}`;
+    if (embeddedMatch && stripLeadingZerosNumber(embeddedMatch[2]) === numNorm) {
+      return `${embeddedMatch[1]}${numNorm}`;
     }
-    return `${letraSelo}${numPad}`;
+    return `${letraSelo}${numNorm}`;
   }
 
   const uhTexto = String(uhRaw || '')
@@ -142,13 +156,13 @@ export function formatarSeloUhCodigo(
  * Aceita "_" (underscore) ou "-" (hífen) como separador.
  * - selo: letra após o prefixo Q antes do 1º separador ("QA" -> "A")
  * - unidadeHabitacional: número entre o 1º e o 2º separador sem zeros à esquerda ("U01" -> "1")
- * - seloUh: código combinado ("A01")
+ * - seloUh: código combinado sem zeros à esquerda ("A1", "G1", "A22", "A202")
  * - cpf: 11 dígitos após o 3º separador
- * - proprietario: nome após o CPF, sem separadores "_" ou "-"
+ * - proprietario: nome após o CPF, sem extensões nem separadores "_" ou "-"
  */
 export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
   const baseName = String(filename || '')
-    .replace(/\.(?:pdf|xlsx|xls|xlsm|csv)$/i, '')
+    .replace(/(?:\.(?:pdf|xlsx|xls|xlsm|csv))+(?:\s*\(\d+\))?$/i, '')
     .trim();
 
   const parts = baseName.split(/[_-]+/).filter(Boolean);
@@ -163,17 +177,12 @@ export function parseNomeArquivoLaudo(filename: string): ParsedLaudoFilename {
       const selo = p0.replace(/^Q(?=[A-Z0-9])/i, '').trim() || p0.charAt(0);
       const uhDigits = p1.replace(/\D/g, '');
       const unidadeHabitacional = uhDigits
-        ? String(Number.parseInt(uhDigits, 10))
+        ? stripLeadingZerosNumber(uhDigits)
         : p1;
       const seloUh = uhDigits
-        ? `${selo}${String(Number.parseInt(uhDigits, 10)).padStart(2, '0')}`
+        ? `${selo}${stripLeadingZerosNumber(uhDigits)}`
         : `${selo}${p1}`;
-      const proprietario = parts
-        .slice(4)
-        .join(' ')
-        .replace(/[_-]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const proprietario = limparNomeTitular(parts.slice(4).join(' '));
 
       return {
         selo,
@@ -1578,7 +1587,7 @@ export async function processarLaudoPdf(
       setor: hdr.setor?.trim() || '—',
       quadra,
       unidadeHabitacional: uh,
-      proprietario: proprietario.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(),
+      proprietario: limparNomeTitular(proprietario) || 'Beneficiário Cadastrado',
       cpf: formatarCpf(cpfRaw),
       cpfLimpo: normalizarCpf(cpfRaw),
       rg: hdr.rg?.trim() || '—',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   CheckCircle2,
@@ -50,11 +50,14 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
     return () => window.removeEventListener('keydown', onKey);
   }, [row, onClose]);
 
-  if (!row) return null;
+  const sinapiRows = useMemo(() => {
+    if (!row) return [];
+    return onlyDivergent
+      ? row.sinapiComparativo.filter((r) => r.divergente)
+      : row.sinapiComparativo;
+  }, [row, onlyDivergent]);
 
-  const sinapiRows = onlyDivergent
-    ? row.sinapiComparativo.filter((r) => r.divergente)
-    : row.sinapiComparativo;
+  if (!row) return null;
 
   const statusTone =
     row.status === 'VERDE'
@@ -78,69 +81,68 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#1D120E]/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#1D120E]/50"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Auditoria Avançada — Selo ${row.selo}`}
     >
       <div
-        className="flex h-full w-full max-w-[960px] flex-col border-l border-[#E8DFD3] bg-[#FCF9F4] shadow-2xl"
+        className="flex h-full w-full max-w-[960px] flex-col overflow-hidden border-l border-[#E8DFD3] bg-[#FCF9F4] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <header className="flex items-start justify-between gap-4 border-b border-[#E8DFD3] bg-white px-6 py-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E5A50]">
-              <span className="font-mono font-semibold text-[#2D1B14]">
-                Selo {row.selo}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono">{row.cpfMascarado}</span>
-              <span aria-hidden="true">·</span>
-              <span>Laudo {row.laudo}</span>
-              <span aria-hidden="true">·</span>
-              <span className={`font-semibold ${statusTone}`}>
-                {row.statusLabel}
-              </span>
+        {/* Header fixo com identificação + resumo financeiro */}
+        <header className="sticky top-0 z-10 shrink-0 border-b border-[#E8DFD3] bg-white px-6 py-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E5A50]">
+                <span className="font-mono font-semibold text-[#2D1B14]">
+                  Selo {row.selo}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{row.cpfMascarado}</span>
+                <span aria-hidden="true">·</span>
+                <span>Laudo {row.laudo}</span>
+                <span aria-hidden="true">·</span>
+                <span className={`font-semibold ${statusTone}`}>
+                  {row.statusLabel}
+                </span>
+              </div>
+              <h2 className="mt-1 truncate font-display text-lg font-bold text-[#2D1B14]">
+                {row.titular}
+              </h2>
             </div>
-            <h2 className="mt-1 truncate font-display text-lg font-bold text-[#2D1B14]">
-              {row.titular}
-            </h2>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] text-[#5E4B42] transition-colors hover:bg-[#F2E9DD] hover:text-[#2D1B14]"
+              aria-label="Fechar Auditoria Avançada"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] text-[#5E4B42] transition-colors hover:bg-[#F2E9DD] hover:text-[#2D1B14]"
-            aria-label="Fechar Auditoria Avançada"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        {/* Body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
-          {/* Resumo financeiro do par */}
-          <section className="grid grid-cols-2 gap-4 border-b border-[#E8DFD3] pb-5 sm:grid-cols-4">
+          {/* Resumo financeiro fixo no cabeçalho */}
+          <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#EFE7DC] pt-3 sm:grid-cols-4 sm:gap-4">
             <div>
-              <p className="text-xs text-[#7D6859]">Valor Excel</p>
-              <p className="mt-1 font-mono text-base font-bold text-[#2D1B14] tabular-nums">
+              <p className="text-[11px] font-medium text-[#7D6859]">Valor Excel</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums sm:text-base">
                 {row.valorExcel !== null ? formatCurrencyBRL(row.valorExcel) : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#7D6859]">Valor PDF (Laudo)</p>
-              <p className="mt-1 font-mono text-base font-bold text-[#2D1B14] tabular-nums">
+              <p className="text-[11px] font-medium text-[#7D6859]">Valor PDF (Laudo)</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#2D1B14] tabular-nums sm:text-base">
                 {row.valorPdf !== null ? formatCurrencyBRL(row.valorPdf) : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#7D6859]">
+              <p className="text-[11px] font-medium text-[#7D6859]">
                 {row.parTipo === 'PAR_COMPLETO' ? 'Diferença (Excel − PDF)' : 'Diferença vs Teto'}
               </p>
               <p
-                className={`mt-1 font-mono text-base font-bold tabular-nums ${
+                className={`mt-0.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
                   row.parTipo === 'PAR_COMPLETO' && Math.abs(row.diferenca) > PRE_EXEC_TOLERANCIA
                     ? 'text-[#991B1B]'
                     : row.acimaDoTeto
@@ -153,12 +155,16 @@ export const AuditoriaAvancadaDrawer: React.FC<AuditoriaAvancadaDrawerProps> = (
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#7D6859]">Tolerância aplicada</p>
-              <p className="mt-1 font-mono text-base font-bold text-[#5E4B42] tabular-nums">
+              <p className="text-[11px] font-medium text-[#7D6859]">Tolerância aplicada</p>
+              <p className="mt-0.5 font-mono text-sm font-bold text-[#5E4B42] tabular-nums sm:text-base">
                 {formatCurrencyBRL(PRE_EXEC_TOLERANCIA)}
               </p>
             </div>
-          </section>
+          </div>
+        </header>
+
+        {/* Body com rolagem vertical interna */}
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
 
           {/* (a) Texto literal de OBSERVAÇÕES + 7 grupos básicos */}
           <section className="space-y-3">

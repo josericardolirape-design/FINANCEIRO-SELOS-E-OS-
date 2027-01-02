@@ -274,11 +274,11 @@ export const MorarBemView: React.FC<MorarBemViewProps> = ({
     const novo: MorarBemUnit = {
       id: uid('mb'),
       cabecalho: {
-        selo: `QD 01 - UH ${String(units.length + 1).padStart(2, '0')}`,
+        selo: `QD 01 - UH ${units.length + 1}`,
         poligonal: '—',
         setor: '—',
         quadra: '01',
-        unidadeHabitacional: String(units.length + 1).padStart(2, '0'),
+        unidadeHabitacional: String(units.length + 1),
         proprietario: 'BENEFICIÁRIO NOVO',
         cpf: 'Não informado',
         cpfLimpo: '',

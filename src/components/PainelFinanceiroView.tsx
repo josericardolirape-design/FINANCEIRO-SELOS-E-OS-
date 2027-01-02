@@ -37,6 +37,8 @@ import {
 } from '../lib/fileCollector';
 import {
   formatarCpf,
+  formatarSeloUhCodigo,
+  limparNomeTitular,
   processarLaudoPdf,
 } from '../lib/morarBemEngine';
 import {
@@ -70,8 +72,9 @@ function buildUnitFromOsExcel(
 ): MorarBemUnit {
   const baseVal =
     snapshot.totalCalculado > 0 ? snapshot.totalCalculado : snapshot.totalReportado;
-  const seloCodigo = (snapshot.seloUh || '').trim().toUpperCase();
-  const seloMatch = seloCodigo.match(/^([A-Z]{1,3})(\d+)$/);
+  const rawSelo = (snapshot.seloUh || '').trim().toUpperCase();
+  const seloCodigo = rawSelo ? formatarSeloUhCodigo(rawSelo) : '';
+  const seloMatch = seloCodigo.match(/^([A-Z]+)(\d+)$/);
   const quadra = snapshot.quadra || (seloMatch ? seloMatch[1] : seloCodigo || '—');
   const uh = snapshot.unidade || (seloMatch ? String(Number.parseInt(seloMatch[2], 10)) : '—');
   const now = new Date().toISOString();
@@ -80,12 +83,12 @@ function buildUnitFromOsExcel(
     id: uid('uh-xls'),
     nomeArquivoPdf: '',
     cabecalho: {
-      selo: seloCodigo || snapshot.arquivo.replace(/\.(xlsx|xls|xlsm|csv|pdf)$/i, ''),
+      selo: seloCodigo || snapshot.arquivo.replace(/(?:\.(?:xlsx|xls|xlsm|csv|pdf))+(?:\s*\(\d+\))?$/i, ''),
       poligonal: snapshot.poligonal || '—',
       setor: snapshot.setor || '—',
       quadra,
       unidadeHabitacional: uh,
-      proprietario: (snapshot.proprietario || 'Beneficiário (Excel)').trim(),
+      proprietario: limparNomeTitular(snapshot.proprietario) || 'Beneficiário (Excel)',
       cpf: snapshot.cpfLimpo ? formatarCpf(snapshot.cpfLimpo) : 'Não informado',
       cpfLimpo: snapshot.cpfLimpo || '',
       rg: '',
@@ -221,7 +224,8 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
 
   const { rows, summary } = useMemo(
     () => buildPreExecAudit(db, parsedTeto),
-    [db, parsedTeto]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [db.morarBemUnits, db.selosRecords, db.tetoPrograma, parsedTeto]
   );
 
   const filteredRows = useMemo(() => {
@@ -774,7 +778,102 @@ export const PainelFinanceiroView: React.FC<PainelFinanceiroViewProps> = ({
         </div>
       )}
 
-      {/* 2. 4 Cards de Resumo do Lote */}
+      {/* 2. Faixa de Veredito: Previsão do Lote vs Teto */}
+      {summary.totalSelos > 0 && (() => {
+        const emEstouro = summary.saldoOuEstouro > PRE_EXEC_TOLERANCIA;
+        const barWidth = Math.min(100, Math.max(0, summary.percentualTeto));
+        return (
+          <section
+            className={`rounded-xl border px-4 py-3.5 ${
+              emEstouro
+                ? 'border-[#E5B5B2] bg-[#FDF3F2]'
+                : 'border-[#BFE0CB] bg-[#F3FAF6]'
+            }`}
+          >
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-2.5">
+                {emEstouro ? (
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#B91C1C]" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1F5A37]" />
+                )}
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#6E5A50]">
+                    Previsão do Lote vs Teto ({summary.totalSelos} selos × {formatCurrencyBRL(summary.tetoPadrao)})
+                  </p>
+                  <p
+                    className={`font-display text-lg font-extrabold leading-tight ${
+                      emEstouro ? 'text-[#991B1B]' : 'text-[#1F5A37]'
+                    }`}
+                  >
+                    {emEstouro ? 'Estouro previsto' : 'Dentro do orçamento'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 sm:gap-6 tabular-nums">
+                <div>
+                  <p className="text-[11px] font-medium text-[#6E5A50]">Teto Total</p>
+                  <p className="font-mono text-sm font-bold text-[#2D1B14] whitespace-nowrap">
+                    {formatCurrencyBRL(summary.orcamentoTotalTeto)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#6E5A50]">Total do Lote</p>
+                  <p className="font-mono text-sm font-bold text-[#2D1B14] whitespace-nowrap">
+                    {formatCurrencyBRL(summary.valorTotalProjetado)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#6E5A50]">
+                    {emEstouro ? 'Estouro' : 'Saldo'}
+                  </p>
+                  <p
+                    className={`font-mono text-sm font-bold whitespace-nowrap ${
+                      emEstouro ? 'text-[#991B1B]' : 'text-[#1F5A37]'
+                    }`}
+                  >
+                    {emEstouro ? '+' : ''}
+                    {formatCurrencyBRL(Math.abs(summary.saldoOuEstouro))}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/80">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  emEstouro ? 'bg-[#D94826]' : 'bg-[#2B7A4B]'
+                }`}
+                style={{ width: `${barWidth}%` }}
+              />
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[#5E4B42] tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  <strong className={emEstouro ? 'text-[#991B1B]' : 'text-[#1F5A37]'}>
+                    {summary.percentualTeto.toFixed(1).replace('.', ',')}%
+                  </strong>{' '}
+                  do teto utilizado
+                </span>
+                {summary.acimaTetoQtd > 0 && (
+                  <span className="text-[#991B1B]">
+                    · {summary.acimaTetoQtd} selo(s) acima do teto (+{formatCurrencyBRL(summary.acimaTetoExcessoValor)} de excesso)
+                  </span>
+                )}
+              </div>
+              {summary.semParQtd > 0 && (
+                <span className="text-[#8A500B]">
+                  Inclui {summary.semParQtd} item(ns) sem par como provisório até o envio do arquivo faltante
+                </span>
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* 3. 4 Cards de Resumo do Lote */}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
