@@ -239,6 +239,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
         </div>
       </div>
 
+      {(db.morarBemUnits.length === 0 || db.selosRecords.length === 0) && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <strong>Conciliação automática pendente:</strong> para gerar CONFORME/DIVERGENTE é preciso ter os dois lados carregados (PDF + Excel). 
+          PDFs: {db.morarBemUnits.length} | Excel/Selos: {db.selosRecords.length}. Importe o lado que estiver faltando e a conciliação será recalculada automaticamente.
+        </div>
+      )}
+
       {/* 0. Resumo Financeiro Geral */}
       <section className="border border-[#E8DFD3] bg-white shadow-[0_10px_30px_rgba(61,43,31,0.08)]">
         <div className="border-b border-[#E8DFD3] px-4 py-3">
