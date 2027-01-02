@@ -111,10 +111,51 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
     return { totals, grand };
   }, [compiledRows]);
 
-  const wireStats = useMemo(
-    () => analisarCalibracaoHistorica(db.wireMeasurements),
-    [db.wireMeasurements]
-  );
+  const pendenciasPorSelo = useMemo(() => {
+    const map = new Map<string, {
+      selo: string; cpfs: number; conforme: number; divergente: number; soPdf: number; soExcel: number;
+      valorPdf: number; valorExcel: number; diferenca: number; valorPago: number; saldo: number; acimaTeto: number; pendencias: number;
+    }>();
+    for (const r of auditRows) {
+      const selo = (r.selo || 'SEM_SELO').toString().trim().toUpperCase() || 'SEM_SELO';
+      const cur = map.get(selo) || { selo, cpfs: 0, conforme: 0, divergente: 0, soPdf: 0, soExcel: 0, valorPdf: 0, valorExcel: 0, diferenca: 0, valorPago: 0, saldo: 0, acimaTeto: 0, pendencias: 0 };
+      cur.cpfs += 1;
+      if (r.status === 'bateu') cur.conforme += 1;
+      else if (r.status === 'divergencia') cur.divergente += 1;
+      else if (r.status === 'so_pdf') cur.soPdf += 1;
+      else if (r.status === 'so_excel') cur.soExcel += 1;
+      cur.valorPdf += Number(r.valorPdfOriginal || 0);
+      cur.valorExcel += Number(r.valorExcelOrcado || 0);
+      cur.diferenca += Number(r.diferencaPdfExcel || 0);
+      cur.valorPago += Number(r.valorPago || 0);
+      cur.saldo += Number(r.saldoAPagar || 0);
+      if (r.acimaDoTeto) cur.acimaTeto += 1;
+      if (r.status !== 'bateu') cur.pendencias += 1;
+      if (r.acimaDoTeto) cur.pendencias += 1;
+      map.set(selo, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.pendencias - a.pendencias || Math.abs(b.diferenca) - Math.abs(a.diferenca) || a.selo.localeCompare(b.selo));
+  }, [auditRows]);
+
+  const pendenciasTotais = useMemo(() => pendenciasPorSelo.reduce((acc, r) => ({
+    cpfs: acc.cpfs + r.cpfs, conforme: acc.conforme + r.conforme, divergente: acc.divergente + r.divergente,
+    soPdf: acc.soPdf + r.soPdf, soExcel: acc.soExcel + r.soExcel, valorPdf: acc.valorPdf + r.valorPdf,
+    valorExcel: acc.valorExcel + r.valorExcel, diferenca: acc.diferenca + r.diferenca, valorPago: acc.valorPago + r.valorPago,
+    saldo: acc.saldo + r.saldo, acimaTeto: acc.acimaTeto + r.acimaTeto, pendencias: acc.pendencias + r.pendencias,
+  }), { cpfs: 0, conforme: 0, divergente: 0, soPdf: 0, soExcel: 0, valorPdf: 0, valorExcel: 0, diferenca: 0, valorPago: 0, saldo: 0, acimaTeto: 0, pendencias: 0 }), [pendenciasPorSelo]);
+
+  const exportarPendenciasPorSeloCsv = () => {
+    const header = ['selo','cpfs','conforme','divergente','so_pdf_ausente_excel','so_excel_ausente_pdf','acima_teto','valor_pdf_original_r$','valor_excel_orcado_r$','diferenca_pdf_excel_r$','valor_pago_r$','saldo_a_pagar_r$','pendencias_score'];
+    const lines = [header.join(';')];
+    for (const r of pendenciasPorSelo) {
+      lines.push([r.selo,r.cpfs,r.conforme,r.divergente,r.soPdf,r.soExcel,r.acimaTeto,r.valorPdf.toFixed(2),r.valorExcel.toFixed(2),r.diferenca.toFixed(2),r.valorPago.toFixed(2),r.saldo.toFixed(2),r.pendencias].join(';'));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `pendencias_por_selo_${new Date().toISOString().slice(0,10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  };
 
   const wireRows = useMemo(() => {
     return db.wireMeasurements.map((m) => {
@@ -259,6 +300,67 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ db, onToast }) => {
           <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">% Medido</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{municipioTotais.orcado > 0 ? `${((municipioTotais.medido / municipioTotais.orcado) * 100).toFixed(1)}%` : '0,0%'}</div></div>
           <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Registros</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{municipioTotais.registros}</div></div>
         </div>
+      </section>
+
+      {/* 0b. Pendências por Selo (todos os selos enviados) */}
+      <section className="border border-[#E8DFD3] bg-white shadow-[0_10px_30px_rgba(61,43,31,0.08)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DFD3] px-4 py-3">
+          <div>
+            <h2 className="text-sm font-bold text-[#2D1B14]">Pendências por Selo (todos os selos enviados)</h2>
+            <p className="mt-1 text-[11px] text-[#857065]">Conciliação por CPF: CONFORME só quando PDF e Excel batem. Pendências = ausentes, divergências ou acima do teto. Base para conferência financeira.</p>
+          </div>
+          <button type="button" onClick={() => { exportarPendenciasPorSeloCsv(); onToast('Pendências por selo exportadas (CSV).', 'ok'); }} className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#E8DFD3] bg-[#FBF7F1] px-3 text-xs font-semibold text-[#5E4B42] hover:bg-[#F3ECE2]">
+            <Download className="h-3.5 w-3.5" /><span>Exportar pendências por selo (CSV)</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-3 p-4 md:grid-cols-6">
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Selos</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{pendenciasPorSelo.length}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">CPFs</div><div className="mt-1 font-mono text-lg font-bold text-[#2D1B14]">{pendenciasTotais.cpfs}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Conforme</div><div className="mt-1 font-mono text-lg font-bold text-[#2B7A4B]">{pendenciasTotais.conforme}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Divergente</div><div className="mt-1 font-mono text-lg font-bold text-[#B85C3C]">{pendenciasTotais.divergente}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Só PDF / Só Excel</div><div className="mt-1 font-mono text-lg font-bold text-[#7A5B1A]">{pendenciasTotais.soPdf} / {pendenciasTotais.soExcel}</div></div>
+          <div className="border border-[#E8DFD3] bg-[#FBF7F1] p-3"><div className="text-[10px] uppercase tracking-wide text-[#857065]">Dif. PDF−Excel (R$)</div><div className="mt-1 font-mono text-base font-bold text-[#B85C3C]">{formatCurrencyBRL(pendenciasTotais.diferenca)}</div></div>
+        </div>
+        {pendenciasPorSelo.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs text-[#857065]">Nenhum dado carregado. Importe PDF + Excel para gerar o relatório por selo.</p>
+        ) : (
+          <ScrollableTable>
+            <table className="w-full min-w-[1100px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#2D1B14] text-left font-semibold text-[#F7F1E8]">
+                  <th className="px-3.5 py-2.5">Selo</th>
+                  <th className="px-3 py-2.5 text-right">CPFs</th>
+                  <th className="px-3 py-2.5 text-right">Conforme</th>
+                  <th className="px-3 py-2.5 text-right">Divergente</th>
+                  <th className="px-3 py-2.5 text-right">Só PDF</th>
+                  <th className="px-3 py-2.5 text-right">Só Excel</th>
+                  <th className="px-3 py-2.5 text-right">Acima teto</th>
+                  <th className="px-3 py-2.5 text-right">PDF (R$)</th>
+                  <th className="px-3 py-2.5 text-right">Excel (R$)</th>
+                  <th className="px-3 py-2.5 text-right">Dif. PDF−Excel (R$)</th>
+                  <th className="px-3 py-2.5 text-right">Saldo a pagar (R$)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE7DC]">
+                {pendenciasPorSelo.map((r, idx) => (
+                  <tr key={r.selo} className={idx % 2 === 1 ? 'bg-[#FCF9F4]' : 'bg-white'}>
+                    <td className="px-3.5 py-2 font-bold text-[#2D1B14]">{r.selo}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42]">{r.cpfs}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#2B7A4B]">{r.conforme}</td>
+                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${r.divergente ? 'text-[#B85C3C] font-bold' : 'text-[#5E4B42]'}`}>{r.divergente}</td>
+                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${r.soPdf ? 'text-[#B85C3C] font-bold' : 'text-[#5E4B42]'}`}>{r.soPdf}</td>
+                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${r.soExcel ? 'text-[#B85C3C] font-bold' : 'text-[#5E4B42]'}`}>{r.soExcel}</td>
+                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${r.acimaTeto ? 'text-[#B91C1C] font-bold' : 'text-[#5E4B42]'}`}>{r.acimaTeto}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#231611]">{formatCurrencyBRL(r.valorPdf)}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#231611]">{formatCurrencyBRL(r.valorExcel)}</td>
+                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${Math.abs(r.diferenca) > 0.05 ? 'text-[#B85C3C] font-bold' : 'text-[#5E4B42]'}`}>{formatCurrencyBRL(r.diferenca)}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42]">{formatCurrencyBRL(r.saldo)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTable>
+        )}
       </section>
 
       {/* 1. Resumo Financeiro por Município */}
