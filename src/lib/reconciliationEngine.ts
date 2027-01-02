@@ -75,6 +75,10 @@ export interface ReconciliationRow {
   // Consolidado pós-análise vs Teto (R$ 16.200,00 padrão)
   valorBase: number;
   valorEstimadoPosAnalise: number;
+  /** Custo Real Auditado: base + ajustes de erro/serviços faltantes - recusas (simulador). */
+  valorAuditadoReal: number;
+  estouroProjetado: number; // max(0, valorAuditadoReal - tetoPrograma)
+  reservaFaltantes: number;
   tetoPrograma: number;
   saldoTeto: number; // tetoPrograma - valorEstimadoPosAnalise
   acimaDoTeto: boolean;
@@ -111,6 +115,8 @@ export interface ReconciliationSummary {
   somaAdicoes: number;
   somaSupressoes: number;
   somaEstimadoPosAnalise: number;
+  somaValorAuditadoReal: number;
+  somaEstouroProjetado: number;
   somaValorPago: number;
   somaSaldoAPagar: number;
   tetoTotalAplicavel: number;
@@ -383,14 +389,23 @@ interface ReconCacheEntry {
 }
 let reconCache: ReconCacheEntry | null = null;
 
+export interface AuditReserveParams {
+  custoWcFaltante: number;
+  custoEletricaFaltante: number;
+  custoOutrosFaltantes: number;
+}
+export const DEFAULT_RESERVE_PARAMS: AuditReserveParams = { custoWcFaltante: 2800, custoEletricaFaltante: 1800, custoOutrosFaltantes: 1200 };
+
 export function gerarCruzamentoCompleto(
   db: AppDatabase,
-  tetoOverride?: number
+  tetoOverride?: number,
+  reserveParams?: Partial<AuditReserveParams>
 ): { rows: ReconciliationRow[]; summary: ReconciliationSummary } {
   const teto =
     Number.isFinite(tetoOverride) && (tetoOverride as number) > 0
       ? (tetoOverride as number)
       : db.tetoPrograma || 16200;
+  const reserves: AuditReserveParams = { ...DEFAULT_RESERVE_PARAMS, ...(reserveParams || {}) };
 
   if (
     reconCache &&
@@ -700,8 +715,24 @@ export function gerarCruzamentoCompleto(
         valorBase + acrescimoWcTotal + (hasWireAdjustments ? 0 : ajusteFiosLiquido) + saldoAdequacao
       ).toFixed(2)
     );
-    const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
-    const acimaDoTeto = valorEstimadoPosAnalise > teto;
+    // Custo Real Auditado: base + erros/serviços faltantes (reserva técnica) - recusas
+    const baseAuditada = (hasPdf && hasExcel && status === 'divergencia')
+      ? Math.max(valorPdf, valorExcel)
+      : valorBase;
+    const obsUpper = String(unit.cabecalho.observacoes || '').toUpperCase();
+    const temRecusaObs = /\b(RECUS|NÃO AUTORIZ|NAO AUTORIZ|NÃO ACEIT|NAO ACEIT|DISPENS)\b/.test(obsUpper);
+    let reservaFaltantes = 0;
+    const wcFaltante = audit.omissaoCeramicaWc || /\bAUSENTE|OMISS|NÃO POSSUI WC|NAO POSSUI WC\b/i.test(audit.notasWc || '');
+    if (wcFaltante && !temRecusaObs && acrescimoWcTotal <= 0) reservaFaltantes += reserves.custoWcFaltante;
+    const eletricaFaltante = !!audit.eletrica?.temProblema && !temRecusaObs && ajusteFiosLiquido <= 0;
+    if (eletricaFaltante) reservaFaltantes += reserves.custoEletricaFaltante;
+    const categoriasComValor = new Set((audit.categorias || []).map((c: any) => c.category));
+    const outrosFaltantes = ['forro_pvc','cobertura','reboco_parede','pintura','piso_ceramico'].filter((cat) => !categoriasComValor.has(cat));
+    if (outrosFaltantes.length > 0 && !temRecusaObs) reservaFaltantes += reserves.custoOutrosFaltantes;
+    const valorAuditadoReal = Number(Math.max(0, baseAuditada + acrescimoWcTotal + (hasWireAdjustments ? 0 : ajusteFiosLiquido) + reservaFaltantes + saldoAdequacao).toFixed(2));
+    const estouroProjetado = Number(Math.max(0, valorAuditadoReal - teto).toFixed(2));
+    const saldoTeto = Number((teto - valorAuditadoReal).toFixed(2));
+    const acimaDoTeto = valorAuditadoReal > teto;
     const variacaoPct =
       valorBase > 0
         ? Number(
@@ -801,10 +832,13 @@ export function gerarCruzamentoCompleto(
       ajusteFiosLiquido,
       valorBase,
       valorEstimadoPosAnalise,
+      valorAuditadoReal,
+      estouroProjetado,
+      reservaFaltantes,
       tetoPrograma: teto,
       saldoTeto,
       acimaDoTeto,
-      riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
+      riscoEstouro: classificarRiscoEstouro(valorAuditadoReal, teto),
       variacaoOriginalPct: variacaoPct,
       morarBemUnit: unit,
       selosRecord: excelRec,
@@ -841,8 +875,11 @@ export function gerarCruzamentoCompleto(
     const valorEstimadoPosAnalise = Number(
       (valorBase + wcEst.acrescimoWc).toFixed(2)
     );
-    const saldoTeto = Number((teto - valorEstimadoPosAnalise).toFixed(2));
-    const acimaDoTeto = valorEstimadoPosAnalise > teto;
+    const reservaFaltantes = 0; // sem PDF: sem evidência de faltantes além do WC estimado
+    const valorAuditadoReal = Number(Math.max(0, valorBase + wcEst.acrescimoWc + reservaFaltantes).toFixed(2));
+    const estouroProjetado = Number(Math.max(0, valorAuditadoReal - teto).toFixed(2));
+    const saldoTeto = Number((teto - valorAuditadoReal).toFixed(2));
+    const acimaDoTeto = valorAuditadoReal > teto;
     const variacaoPct =
       valorBase > 0
         ? Number(
@@ -903,10 +940,13 @@ export function gerarCruzamentoCompleto(
       ajusteFiosLiquido: 0,
       valorBase,
       valorEstimadoPosAnalise,
+      valorAuditadoReal,
+      estouroProjetado,
+      reservaFaltantes,
       tetoPrograma: teto,
       saldoTeto,
       acimaDoTeto,
-      riscoEstouro: classificarRiscoEstouro(valorEstimadoPosAnalise, teto),
+      riscoEstouro: classificarRiscoEstouro(valorAuditadoReal, teto),
       variacaoOriginalPct: variacaoPct,
       selosRecord: r,
       wcSurvey,
@@ -918,6 +958,12 @@ export function gerarCruzamentoCompleto(
 
   const somaEstimadoPosAnalise = Number(
     rows.reduce((a, r) => a + r.valorEstimadoPosAnalise, 0).toFixed(2)
+  );
+  const somaValorAuditadoReal = Number(
+    rows.reduce((a, r) => a + (r.valorAuditadoReal || 0), 0).toFixed(2)
+  );
+  const somaEstouroProjetado = Number(
+    rows.reduce((a, r) => a + (r.estouroProjetado || 0), 0).toFixed(2)
   );
   const somaValorPago = Number(
     rows.reduce((a, r) => a + r.valorPago, 0).toFixed(2)
@@ -965,12 +1011,14 @@ export function gerarCruzamentoCompleto(
       rows.reduce((a, r) => a + r.valorSupressoes, 0).toFixed(2)
     ),
     somaEstimadoPosAnalise,
+    somaValorAuditadoReal,
+    somaEstouroProjetado,
     somaValorPago,
     somaSaldoAPagar: Number(
       rows.reduce((a, r) => a + r.saldoAPagar, 0).toFixed(2)
     ),
     tetoTotalAplicavel: Number((rows.length * teto).toFixed(2)),
-    saldoGlobalTeto: Number((rows.length * teto - somaEstimadoPosAnalise).toFixed(2)),
+    saldoGlobalTeto: Number((rows.length * teto - somaValorAuditadoReal).toFixed(2)),
     comCeramicaWcCount: rows.filter((r) => r.ceramicaWc.ceramicaWcFinal).length,
     semCeramicaWcCount: rows.filter((r) => !r.ceramicaWc.ceramicaWcFinal).length,
     apenasOutrosWcCount: rows.filter((r) => r.ceramicaWc.apenasOutrosServicos)

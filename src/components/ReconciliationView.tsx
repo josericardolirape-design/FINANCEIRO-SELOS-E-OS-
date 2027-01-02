@@ -148,6 +148,15 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
     setTetoInput(String(db.tetoPrograma || 16200));
   }, [db.tetoPrograma]);
 
+  const [reservaWc, setReservaWc] = useState<string>('2800');
+  const [reservaEletrica, setReservaEletrica] = useState<string>('1800');
+  const [reservaOutros, setReservaOutros] = useState<string>('1200');
+  const reserveParams = useMemo(() => ({
+    custoWcFaltante: Number(reservaWc.replace(/\./g,'').replace(',','.')) || 0,
+    custoEletricaFaltante: Number(reservaEletrica.replace(/\./g,'').replace(',','.')) || 0,
+    custoOutrosFaltantes: Number(reservaOutros.replace(/\./g,'').replace(',','.')) || 0,
+  }), [reservaWc, reservaEletrica, reservaOutros]);
+
   const [filter, setFilter] = useState<FilterMode>('todos');
   const [selectedMunicipio, setSelectedMunicipio] = useState<string>('todos');
   const [selectedPoligonal, setSelectedPoligonal] = useState<string>('todas');
@@ -163,8 +172,8 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   }, [search, filter, selectedMunicipio, selectedPoligonal, groupByPoligonal]);
 
   const { rows, summary } = useMemo(
-    () => gerarCruzamentoCompleto(db, db.tetoPrograma),
-    [db]
+    () => gerarCruzamentoCompleto(db, db.tetoPrograma, reserveParams),
+    [db, reserveParams]
   );
 
   const poligonalCatalogMap = useMemo(() => {
@@ -226,17 +235,21 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
       dentroCount: 0, dentroR$: 0,
       foraCount: 0, foraR$: 0,
       semParCount: 0, semParR$: 0,
+      estouroProjetadoR$: 0,
     };
     for (const r of geoFilteredRows) {
-      const v = Number(r.valorEstimadoPosAnalise || r.valorPdfOriginal || r.valorExcelOrcado || 0);
+      const v = Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? r.valorPdfOriginal ?? r.valorExcelOrcado ?? 0);
       s.totalR$ += v;
       const semPar = r.status === 'so_pdf' || r.status === 'so_excel';
       if (semPar) { s.semParCount++; s.semParR$ += v; continue; }
-      if (r.acimaDoTeto || r.riscoEstouro === 'alto' || r.riscoEstouro === 'estourado') { s.foraCount++; s.foraR$ += v; }
-      else { s.dentroCount++; s.dentroR$ += v; }
+      const estouro = Number((r as any).estouroProjetado || 0);
+      const divergenciaCritica = r.status === 'divergencia' || r.audit?.temAlgumErroCalculo || r.audit?.omissaoCeramicaWc || r.audit?.eletrica?.temProblema;
+      const dentro = v <= (r.tetoPrograma || db.tetoPrograma || 16200) && !divergenciaCritica;
+      if (dentro) { s.dentroCount++; s.dentroR$ += v; }
+      else { s.foraCount++; s.foraR$ += v; s.estouroProjetadoR$ += estouro > 0 ? estouro : Math.max(0, v - (r.tetoPrograma || db.tetoPrograma || 16200)); }
     }
     return s;
-  }, [geoFilteredRows]);
+  }, [geoFilteredRows, db.tetoPrograma]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -666,7 +679,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             <AlertTriangle className="h-4 w-4 text-[#B91C1C]" />
           </div>
           <p className="mt-2 font-mono text-xl font-bold text-[#B91C1C] tabular-nums">{formatCurrencyBRL(geoSummary.foraR$)}</p>
-          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.foraCount} selo(s)</p>
+          <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.foraCount} selo(s) · estouro projetado {formatCurrencyBRL(geoSummary.estouroProjetadoR$)}</p>
         </div>
 
         <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
@@ -676,6 +689,48 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
           </div>
           <p className="mt-2 font-mono text-xl font-bold text-[#C97A16] tabular-nums">{formatCurrencyBRL(geoSummary.semParR$)}</p>
           <p className="mt-1 font-mono text-[11px] text-[#5E4B42] tabular-nums">{geoSummary.semParCount} selo(s) (só PDF / só Excel)</p>
+        </div>
+      </div>
+
+      {/* Previsão Real do Lote vs Teto + Reservas Técnicas */}
+      <div className="rounded-2xl border border-[#E8DFD3] bg-white p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex-1">
+            <p className="text-xs font-bold uppercase tracking-wide text-[#857065]">Previsão Real do Lote vs. Teto</p>
+            <p className="mt-1 text-[11px] text-[#857065]">Total Auditado Real = Valor Declarado + custo estimado dos erros/serviços faltantes (reservas). Teto Total = Qtd Selos × Teto Padrão.</p>
+            {(() => {
+              const tetoTotal = (geoSummary.total || 0) * (db.tetoPrograma || 16200);
+              const real = geoSummary.totalR$ || 0;
+              const diff = tetoTotal - real;
+              const estourou = real > tetoTotal && tetoTotal > 0;
+              const pct = tetoTotal > 0 ? Math.min(100, (real / tetoTotal) * 100) : 0;
+              return (
+                <div className="mt-2">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#2D1B14]">Total Auditado Real: {formatCurrencyBRL(real)}</span>
+                    <span className="text-[#5E4B42]">Teto Total: {formatCurrencyBRL(tetoTotal)}</span>
+                  </div>
+                  <div className="h-3 w-full overflow-hidden rounded-full bg-[#EFE7DC]">
+                    <div className={`h-3 rounded-full ${estourou ? 'bg-[#B91C1C]' : 'bg-[#2B7A4B]'}`} style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className={`mt-1 text-xs font-bold ${estourou ? 'text-[#B91C1C]' : 'text-[#2B7A4B]'}`}>
+                    {estourou ? `ESTOURO PREVISTO NO LOTE: -${formatCurrencyBRL(Math.abs(diff))}` : `Dentro do teto do lote: ${formatCurrencyBRL(diff)}`}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:w-[520px]">
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-[#857065]">Custo Médio WC Faltante
+              <input value={reservaWc} onChange={(e)=>setReservaWc(e.target.value)} className="mt-1 min-h-[34px] w-full rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-2 font-mono text-xs text-[#2D1B14]" />
+            </label>
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-[#857065]">Custo Médio Elétrica Faltante
+              <input value={reservaEletrica} onChange={(e)=>setReservaEletrica(e.target.value)} className="mt-1 min-h-[34px] w-full rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-2 font-mono text-xs text-[#2D1B14]" />
+            </label>
+            <label className="text-[10px] font-semibold uppercase tracking-wide text-[#857065]">Outros Serviços Faltantes
+              <input value={reservaOutros} onChange={(e)=>setReservaOutros(e.target.value)} className="mt-1 min-h-[34px] w-full rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-2 font-mono text-xs text-[#2D1B14]" />
+            </label>
+          </div>
         </div>
       </div>
 
@@ -792,6 +847,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                     <th className="border-r border-white/10 px-3 py-3">Beneficiário</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">PDF</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Excel</th>
+                    <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap" title="Valor Auditado Real = base + erros/serviços faltantes (reservas) - recusas">Auditado (+Erros)</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right">Dif.</th>
                     <th className="border-r border-white/10 px-3 py-3">Sugestão</th>
                     <th className="border-r border-white/10 px-3 py-3 text-right whitespace-nowrap">
@@ -958,6 +1014,9 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                           </td>
                           <td className="border-r border-[#EFE7DC] px-3 py-2 text-right font-mono tabular-nums text-[#5E4B42] whitespace-nowrap">
                             {r.hasExcel ? formatCurrencyBRL(r.valorExcelOrcado) : '—'}
+                          </td>
+                          <td className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-bold tabular-nums whitespace-nowrap ${(Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise) > (r.tetoPrograma || db.tetoPrograma || 16200)) ? 'text-[#B91C1C]' : 'text-[#2D1B14]'}`}>
+                            {formatCurrencyBRL(Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? 0))}
                           </td>
                           <td
                             className={`border-r border-[#EFE7DC] px-3 py-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
