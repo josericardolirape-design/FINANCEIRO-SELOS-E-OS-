@@ -656,254 +656,38 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FCF9F4] text-[#231611]">
-      {/* Barra superior limpa: 3 zonas (Marca · Modo Completo/Avançado · Nuvem) */}
       <header className="no-print sticky top-0 z-30 border-b border-[#E8DFD3] bg-[#FFFDF9]">
         <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-4 px-4 sm:h-16 sm:px-6">
-          {/* Zona 1: Marca em 1 linha */}
-          <button
-            type="button"
-            onClick={() => {
-              setRoute('dashboard');
-              setAdvancedMenuOpen(false);
-            }}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#D94826] font-display text-xs font-extrabold text-white">
-              OS
-            </span>
-            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#2D1B14]">
-              Análise Serviços OS
-            </span>
-          </button>
-
-          {/* Zona 2: Menu discreto Modo Completo / Avançado */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div ref={advancedMenuRef} className="relative">
-              <button
-                type="button"
-                aria-expanded={advancedMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => setAdvancedMenuOpen((v) => !v)}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  !isExecutiveView || advancedMenuOpen
-                    ? 'border-[#2D1B14] bg-[#2D1B14] text-white'
-                    : 'border-[#D8CBB9] bg-white text-[#5E4B42] hover:bg-[#F5ECE2] hover:text-[#2D1B14]'
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">Modo Completo / Avançado</span>
-                <span className="sm:hidden">Avançado</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
-                    advancedMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {advancedMenuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-[#E8DFD3] bg-white shadow-xl"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setRoute('dashboard');
-                      setAdvancedMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 border-b border-[#EFE7DC] px-4 py-2.5 text-left transition-colors ${
-                      isExecutiveView ? 'bg-[#FDF0EC] text-[#9C2F16]' : 'hover:bg-[#FCF9F4] text-[#2D1B14]'
-                    }`}
-                  >
-                    <LayoutDashboard className="h-4 w-4 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold">Visão Executiva</p>
-                      <p className="text-[11px] text-[#7D6859]">Semáforo de Estouro (tela principal)</p>
-                    </div>
-                  </button>
-
-                  <div className="py-1">
-                    {ADVANCED_MENU_ITEMS.map((item) => {
-                      const active = route === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setRoute(item.id);
-                            setAdvancedMenuOpen(false);
-                          }}
-                          className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                            active
-                              ? 'bg-[#F5ECE2] text-[#2D1B14]'
-                              : 'text-[#5E4B42] hover:bg-[#FCF9F4] hover:text-[#2D1B14]'
-                          }`}
-                        >
-                          <item.icon className="h-4 w-4 shrink-0 text-[#8E7667]" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold">{item.label}</p>
-                            <p className="truncate text-[11px] text-[#857065]">{item.description}</p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <PWAInstallButton compact hideLabelOnXs />
-
-            {/* Zona 3: Ação primária de nuvem */}
-            <button
-              type="button"
-              onClick={() => {
-                setRoute('sync');
-                setAdvancedMenuOpen(false);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D8CBB9] bg-white px-3 text-xs font-semibold text-[#2D1B14] transition-colors hover:bg-[#F5ECE2] whitespace-nowrap shrink-0"
-            >
-              <Cloud className="h-3.5 w-3.5 text-[#2B7A4B]" />
-              <span className="hidden md:inline">
-                {user ? 'Firestore ativo' : 'Conectar Nuvem'}
-              </span>
-            </button>
+          <div className="flex items-center gap-2.5 whitespace-nowrap">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#D94826] font-display text-xs font-extrabold text-white">OS</span>
+            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#2D1B14]">Auditoria de Estouro — Morar Bem PE</span>
           </div>
+          <div className="text-[11px] text-[#857065]">{user ? 'Nuvem ativa' : 'Modo local'}</div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-[1380px] px-4 py-5 pb-12 sm:px-6 lg:py-6">
-        {!isExecutiveView && (
+        {route === 'biblioteca' && (
           <div className="no-print mb-4 flex items-center justify-between gap-3 border-b border-[#E8DFD3] pb-3">
-            <button
-              type="button"
-              onClick={() => setRoute('dashboard')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D94826] hover:underline whitespace-nowrap"
-            >
+            <button type="button" onClick={() => setRoute('dashboard')} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D94826] hover:underline whitespace-nowrap">
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Voltar para Visão Executiva (Semáforo)</span>
+              <span>Voltar para Auditoria de Estouro</span>
             </button>
-            <span className="text-xs font-medium text-[#7D6859] whitespace-nowrap">
-              Modo Avançado · {ROUTE_TITLES[route]}
-            </span>
+            <span className="text-xs font-medium text-[#7D6859] whitespace-nowrap">Importar arquivos (Excel/PDF)</span>
           </div>
         )}
 
-        {isExecutiveView && (
-          <PainelFinanceiroView
+                {route !== 'biblioteca' && (
+          <ReconciliationView
             db={db}
+            onOpenBiblioteca={() => { setBibliotecaTab('uploads'); setRoute('biblioteca'); }}
+            onUpdateUnits={(nextUnits) => updateDb({ morarBemUnits: nextUnits })}
             onUpdateTeto={(tetoPrograma) => updateDb({ tetoPrograma })}
-            onBatchImport={({ morarBemUnits, sinapiBanco, sinapiPorSelo }) => {
-              setDb((prev) => ({
-                ...prev,
-                morarBemUnits:
-                  morarBemUnits.length > 0
-                    ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                    : prev.morarBemUnits,
-                sinapiBanco,
-                sinapiPorSelo,
-                lastModified: new Date().toISOString(),
-              }));
-            }}
-            onUpdateUnitValorPago={(unitId, valorPago) => {
-              setDb((prev) => ({
-                ...prev,
-                morarBemUnits: prev.morarBemUnits.map((u) =>
-                  u.id === unitId
-                    ? { ...u, valorPago, updatedAt: new Date().toISOString() }
-                    : u
-                ),
-                lastModified: new Date().toISOString(),
-              }));
-            }}
             onToast={showToast}
           />
         )}
-        {route === 'auditoria' && (
-          <AuditoriaCpfView
-            db={db}
-            initialStatus={auditoriaStatusFilter}
-            onChange={setDb}
-            onToast={showToast}
-          />
-        )}
-        {route === 'biblioteca' && (
-          <BibliotecaView
-            db={db}
-            initialTab={bibliotecaTab}
-            onUpdateUnits={(morarBemUnits: MorarBemUnit[]) =>
-              updateDb({ morarBemUnits })
-            }
-            onUpdateSelosRecords={(selosRecords: SelosRecord[]) =>
-              updateDb({ selosRecords })
-            }
-            onUpdateSinapi={(
-              sinapiBanco: Record<string, SinapiPriceEntry>
-            ) => updateDb({ sinapiBanco })}
-            onUpdateSinapiPorSelo={(
-              sinapiPorSelo: Record<
-                string,
-                Record<string, SinapiPriceEntry>
-              >
-            ) => updateDb({ sinapiPorSelo })}
-            onBatchImport={({
-              selosRecords,
-              morarBemUnits,
-              sinapiBanco,
-              sinapiPorSelo,
-            }) => {
-              setDb((prev) => {
-                const mergedSelos =
-                  selosRecords.length > 0
-                    ? (() => {
-                        const map = new Map<string, SelosRecord>();
-                        const keyOf = (r: SelosRecord) => {
-                          const cpf = (r.cpfLimpo || '').replace(/\D/g, '');
-                          if (cpf.length === 11) return `cpf:${cpf}`;
-                          return `${(r.quadraUh || r.beneficiario || '').toLowerCase().trim()}|${(r.municipio || '').toLowerCase().trim()}|${Number(r.valorOrcado || 0).toFixed(2)}`;
-                        };
-                        for (const ex of prev.selosRecords) map.set(keyOf(ex), ex);
-                        for (const n of selosRecords) {
-                          const k = keyOf(n);
-                          const ex = map.get(k);
-                          map.set(k, ex ? { ...ex, ...n, id: ex.id } : n);
-                        }
-                        return Array.from(map.values());
-                      })()
-                    : prev.selosRecords;
-                return {
-                  ...prev,
-                  selosRecords: mergedSelos,
-                  morarBemUnits:
-                    morarBemUnits.length > 0
-                      ? mesclarUnidadesMorarBem(prev.morarBemUnits, morarBemUnits)
-                      : prev.morarBemUnits,
-                  sinapiBanco,
-                  sinapiPorSelo,
-                  lastModified: new Date().toISOString(),
-                };
-              });
-            }}
-            onSendToWireCalc={(u) => {
-              setActiveWireUnitId(u.id);
-              setQuantTab('fios');
-              setRoute('quantitativos');
-              showToast(
-                `Croqui da UH "${u.cabecalho.selo}" carregado em Quantitativos → Fios.`,
-                'info'
-              );
-            }}
-            onLinkToSelos={handleLinkUnitToSelos}
-            onGoToAudit={() => {
-              setAuditoriaStatusFilter('TODOS');
-              setRoute('dashboard');
-            }}
-            onToast={showToast}
-          />
-        )}
+
         {route === 'poligonais' && (
           <PoligonaisView
             db={db}

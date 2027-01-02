@@ -78,6 +78,10 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   const [reservaWc, setReservaWc] = useState<number>(DEFAULT_RESERVE_PARAMS.custoWcFaltante);
   const [reservaEletrica, setReservaEletrica] = useState<number>(DEFAULT_RESERVE_PARAMS.custoEletricaFaltante);
   const [reservaOutros, setReservaOutros] = useState<number>(DEFAULT_RESERVE_PARAMS.custoOutrosFaltantes);
+  const [filtro, setFiltro] = useState<'todos'|'estoura'|'ok'|'sempar'>('todos');
+  const [municipio, setMunicipio] = useState('todos');
+  const [poligonal, setPoligonal] = useState('todas');
+  const [busca, setBusca] = useState('');
 
   React.useEffect(() => { setTeto(db.tetoPrograma || 16200); }, [db.tetoPrograma]);
 
@@ -90,22 +94,40 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
   const { rows } = useMemo(() => gerarCruzamentoCompleto(db, teto || 16200, reserveParams), [db, teto, reserveParams]);
 
   const computed = useMemo(() => {
-    const list = rows.map((r) => {
+    const base = rows.map((r) => {
       const valorOriginal = (r.hasPdf && r.hasExcel)
         ? Math.max(r.valorPdfOriginal || 0, r.valorExcelOrcado || 0)
         : (r.hasPdf ? (r.valorPdfOriginal || 0) : (r.valorExcelOrcado || r.valorBase || 0));
       const valorFinal = Number((r as any).valorAuditadoReal ?? r.valorEstimadoPosAnalise ?? 0);
       const ajustes = Number((valorFinal - valorOriginal).toFixed(2));
-      const estoura = valorFinal > (teto || 16200);
+      const semPar = r.status === 'so_pdf' || r.status === 'so_excel';
+      const estoura = !semPar && valorFinal > (teto || 16200);
       const estouroValor = Math.max(0, valorFinal - (teto || 16200));
-      return { r, valorOriginal, valorFinal, ajustes, estoura, estouroValor };
+      return { r, valorOriginal, valorFinal, ajustes, estoura, semPar, estouroValor };
     }).sort((a,b) => b.estouroValor - a.estouroValor || b.valorFinal - a.valorFinal);
-    const totalReal = list.reduce((a,x)=>a + x.valorFinal, 0);
-    const tetoTotal = list.length * (teto || 16200);
-    const estouram = list.filter(x=>x.estoura);
-    const ok = list.filter(x=>!x.estoura);
-    return { list, totalReal, tetoTotal, estouram, ok, saldo: tetoTotal - totalReal, projetoEstoura: totalReal > tetoTotal };
-  }, [rows, teto]);
+
+    const municipios = Array.from(new Set(base.map(x => (x.r.municipio || '—').toUpperCase()))).sort();
+    const poligonais = Array.from(new Set(base.filter(x => municipio==='todos' || (x.r.municipio||'—').toUpperCase()===municipio).map(x => (x.r.poligonal || '—').toUpperCase()))).sort();
+    const q = busca.trim().toLowerCase();
+    const list = base.filter(x => {
+      if (filtro === 'estoura' && !x.estoura) return false;
+      if (filtro === 'ok' && (x.estoura || x.semPar)) return false;
+      if (filtro === 'sempar' && !x.semPar) return false;
+      if (municipio !== 'todos' && (x.r.municipio||'—').toUpperCase() !== municipio) return false;
+      if (poligonal !== 'todas' && (x.r.poligonal||'—').toUpperCase() !== poligonal) return false;
+      if (q) {
+        const hay = `${seloCurto(x.r.selo)} ${nomeTitular(x.r)} ${cpfTitular(x.r)} ${x.r.cpfLimpo||''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const totalReal = base.reduce((a,x)=>a + x.valorFinal, 0);
+    const tetoTotal = base.length * (teto || 16200);
+    const estouram = base.filter(x=>x.estoura);
+    const ok = base.filter(x=>!x.estoura && !x.semPar);
+    const semPar = base.filter(x=>x.semPar);
+    return { list, base, municipios, poligonais, totalReal, tetoTotal, estouram, ok, semPar, saldo: tetoTotal - totalReal, projetoEstoura: totalReal > tetoTotal };
+  }, [rows, teto, filtro, municipio, poligonal, busca]);
 
   const handleExport = () => {
     try {
@@ -157,7 +179,10 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={onOpenBiblioteca} className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#D94826] px-4 text-sm font-bold text-white hover:bg-[#BE3C1E]">
-            <FolderUp className="h-4 w-4" /> Pasta Excel / PDF
+            <FolderUp className="h-4 w-4" /> 1. Selecionar Pasta Excel (.xlsx)
+          </button>
+          <button type="button" onClick={onOpenBiblioteca} className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#D94826] bg-white px-4 text-sm font-bold text-[#D94826] hover:bg-[#FDF0EC]">
+            <FolderUp className="h-4 w-4" /> 2. Selecionar Pasta PDF (.pdf)
           </button>
           <button type="button" onClick={()=>setShowCfg(v=>!v)} className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E0D3C3] bg-white px-4 text-sm font-semibold text-[#2D1B14] hover:bg-[#FBF7F1]">
             <Settings2 className="h-4 w-4" /> ⚙️ Teto e Médias
@@ -206,18 +231,45 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
               {computed.projetoEstoura ? `Rombo acima do teto: ${formatCurrencyBRL(Math.abs(computed.saldo))}` : `Saldo dentro do teto: ${formatCurrencyBRL(computed.saldo)}`}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div className="rounded-xl border border-[#F3C6C2] bg-white p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B91C1C]">Selos que Estouram</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B91C1C]">🔴 Estouram</p>
               <p className="mt-2 text-3xl font-extrabold text-[#B91C1C]">{computed.estouram.length}</p>
-              <p className="mt-1 font-mono text-xs text-[#5E4B42]">{formatCurrencyBRL(computed.estouram.reduce((a,x)=>a+x.estouroValor,0))} de estouro</p>
+              <p className="mt-1 font-mono text-xs text-[#5E4B42]">{formatCurrencyBRL(computed.estouram.reduce((a,x)=>a+x.estouroValor,0))}</p>
             </div>
             <div className="rounded-xl border border-[#BCE2C8] bg-white p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5A37]">Selos OK</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F5A37]">🟢 OK</p>
               <p className="mt-2 text-3xl font-extrabold text-[#1F5A37]">{computed.ok.length}</p>
               <p className="mt-1 font-mono text-xs text-[#5E4B42]">dentro do teto</p>
             </div>
+            <div className="rounded-xl border border-[#F0D5A8] bg-white p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9A5B0C]">🟡 Sem Par</p>
+              <p className="mt-2 text-3xl font-extrabold text-[#9A5B0C]">{computed.semPar.length}</p>
+              <p className="mt-1 font-mono text-xs text-[#5E4B42]">aguardando par</p>
+            </div>
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-[#E8DFD3] bg-white p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            ['todos','Todos'],
+            ['estoura','🔴 Estoura'],
+            ['ok','🟢 OK'],
+            ['sempar','🟡 Sem Par'],
+          ] as const).map(([k,label]) => (
+            <button key={k} type="button" onClick={()=>setFiltro(k)} className={`rounded-lg px-3 py-2 text-xs font-bold ${filtro===k ? 'bg-[#2D1B14] text-white' : 'border border-[#E0D3C3] bg-[#FCF9F4] text-[#5E4B42]'}`}>{label}</button>
+          ))}
+          <select value={municipio} onChange={e=>{setMunicipio(e.target.value); setPoligonal('todas');}} className="min-h-[36px] rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-2 text-xs">
+            <option value="todos">Município (todos)</option>
+            {computed.municipios.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <select value={poligonal} onChange={e=>setPoligonal(e.target.value)} className="min-h-[36px] rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-2 text-xs">
+            <option value="todas">Poligonal (todas)</option>
+            {computed.poligonais.map(p => <option key={p} value={p}>{p}</option>)}
+          </select>
+          <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="Buscar Selo / CPF / Nome..." className="min-h-[36px] min-w-[220px] flex-1 rounded-lg border border-[#E0D3C3] bg-[#FCF9F4] px-3 text-xs" />
         </div>
       </div>
 
@@ -236,7 +288,7 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
             <tbody className="divide-y divide-[#EFE7DC]">
               {computed.list.length === 0 ? (
                 <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-[#857065]">Carregue a Pasta Excel e a Pasta PDF para ver o cálculo de estouro por selo.</td></tr>
-              ) : computed.list.map(({r, valorOriginal, valorFinal, ajustes, estoura, estouroValor}) => (
+              ) : computed.list.map(({r, valorOriginal, valorFinal, ajustes, estoura, semPar, estouroValor}) => (
                 <tr key={r.id} className="hover:bg-[#FCF9F4]">
                   <td className="px-3 py-2.5 font-mono font-bold text-[#2D1B14] whitespace-nowrap">{seloCurto(r.selo)}</td>
                   <td className="px-3 py-2.5">
@@ -251,8 +303,8 @@ export const ReconciliationView: React.FC<ReconciliationViewProps> = ({
                     <div className="text-[11px] text-[#857065]">{motivoAjuste(r)}</div>
                   </td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <div className={`font-mono font-bold tabular-nums ${estoura ? 'text-[#B91C1C]' : 'text-[#1F5A37]'}`}>{formatCurrencyBRL(valorFinal)}</div>
-                    <div className={`text-[11px] font-bold ${estoura ? 'text-[#B91C1C]' : 'text-[#1F5A37]'}`}>{estoura ? `🔴 ESTOURA (+${formatCurrencyBRL(estouroValor)})` : '🟢 OK'}</div>
+                    <div className={`font-mono font-bold tabular-nums ${semPar ? 'text-[#9A5B0C]' : estoura ? 'text-[#B91C1C]' : 'text-[#1F5A37]'}`}>{formatCurrencyBRL(valorFinal)}</div>
+                    <div className={`text-[11px] font-bold ${semPar ? 'text-[#9A5B0C]' : estoura ? 'text-[#B91C1C]' : 'text-[#1F5A37]'}`}>{semPar ? '🟡 SEM PAR' : estoura ? `🔴 ESTOURA (+${formatCurrencyBRL(estouroValor)})` : '🟢 OK'}</div>
                   </td>
                 </tr>
               ))}
